@@ -8,6 +8,7 @@ const TERMS_VERSION = '2026-08-07'
   class="terms-gate"
   data-terms-gate
   data-terms-version={TERMS_VERSION}
+  data-lenis-prevent
   role="dialog"
   aria-modal="true"
   aria-labelledby="terms-gate-title"
@@ -27,7 +28,7 @@ const TERMS_VERSION = '2026-08-07'
       </p>
     </header>
 
-    <div class="terms-gate__scroll" data-terms-scroll tabindex="0">
+    <div class="terms-gate__scroll" data-terms-scroll data-lenis-prevent tabindex="0">
       <h3>1. Scope</h3>
       <p>
         These terms cover use of this website. They do not govern paid engagements — those are covered by the signed statement of work and master services agreement for your project, which take precedence over anything on this page.
@@ -168,6 +169,7 @@ const TERMS_VERSION = '2026-08-07'
 
         gate.hidden = true
         document.documentElement.style.overflow = ''
+        refreshScroll()
 
         fetch('/api/terms-consent', {
           method: 'POST',
@@ -238,6 +240,8 @@ const TERMS_VERSION = '2026-08-07'
   .terms-gate__scroll {
     max-height: min(42vh, 18rem);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     padding: var(--s-4);
     background: var(--paper);
     border: 1px solid var(--hair);
