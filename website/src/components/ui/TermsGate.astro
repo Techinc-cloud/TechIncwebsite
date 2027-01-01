@@ -1,0 +1,303 @@
+---
+import { COMPANY } from '@/lib/data/company'
+
+const TERMS_VERSION = '2026-08-07'
+---
+
+<div
+  class="terms-gate"
+  data-terms-gate
+  data-terms-version={TERMS_VERSION}
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="terms-gate-title"
+  hidden
+  transition:persist
+>
+  <div class="terms-gate__backdrop" aria-hidden="true"></div>
+
+  <div class="terms-gate__panel">
+    <header class="terms-gate__head">
+      <p class="eyebrow">Terms &amp; Conditions</p>
+      <h2 class="h3 terms-gate__title" id="terms-gate-title">
+        Before you explore {COMPANY.name}
+      </h2>
+      <p class="terms-gate__sub">
+        Please scroll through and accept our website terms of service to continue. You will only see this once unless you clear your browser cache.
+      </p>
+    </header>
+
+    <div class="terms-gate__scroll" data-terms-scroll tabindex="0">
+      <h3>1. Scope</h3>
+      <p>
+        These terms cover use of this website. They do not govern paid engagements — those are covered by the signed statement of work and master services agreement for your project, which take precedence over anything on this page.
+      </p>
+
+      <h3>2. Using the site</h3>
+      <p>
+        You may read, print and share this site’s content freely. You may not attempt to disrupt it, probe it for vulnerabilities without written authorisation, scrape it in a way that degrades service for others, or submit the forms for any purpose other than genuinely contacting us.
+      </p>
+
+      <h3>3. Content accuracy</h3>
+      <p>
+        We keep this site accurate and current, and the statistics on it reflect our delivery record at the time of publication. Nothing here is a warranty of a specific outcome for your business, and nothing here is a quotation. Scope, timeline and price come from a signed proposal.
+      </p>
+
+      <h3>4. Advice</h3>
+      <p>
+        Articles and the readiness assessment are general guidance, not tailored professional advice on your particular situation. If you want that, talk to us — the first conversation is free and we will give you an honest view.
+      </p>
+
+      <h3>5. Intellectual property</h3>
+      <p>
+        The content, design and code of this site belong to {COMPANY.legalName}. The NXTGEN methodology is our proprietary implementation methodology. Frappe and ERPNext are the property of Frappe Technologies; we reference them as that company’s authorized partner in Sri Lanka.
+      </p>
+
+      <h3>6. Privacy &amp; records</h3>
+      <p>
+        Your acceptance is stored locally in your browser and logged as a consent record. Details on how we handle form submissions and analytics are available in our <a href="/privacy-policy">Privacy Policy</a>.
+      </p>
+
+      <h3>7. Liability &amp; governing law</h3>
+      <p>
+        To the extent the law permits, we are not liable for loss arising from your use of this website or reliance on its general content. These terms are governed by the laws of Sri Lanka, and the courts of Sri Lanka have jurisdiction.
+      </p>
+    </div>
+
+    <footer class="terms-gate__foot">
+      <div class="terms-gate__meta">
+        <span class="mono terms-gate__hint" data-terms-hint>
+          Scroll to the bottom to accept
+        </span>
+        <a class="mono terms-gate__link" href="/terms">Full terms →</a>
+      </div>
+      <button
+        type="button"
+        class="btn btn--solid terms-gate__accept"
+        data-terms-accept
+        disabled
+      >
+        Accept &amp; continue
+      </button>
+    </footer>
+  </div>
+</div>
+
+<script>
+  const STORAGE_KEY = 'techinc_terms_accepted_v1'
+  const BYPASS_PATHS = ['/terms', '/privacy-policy', '/submissions']
+
+  function getStoredConsent(): Record<string, unknown> | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      return parsed && parsed.accepted === true ? parsed : null
+    } catch {
+      return null
+    }
+  }
+
+  function makeVisitorId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    return `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  }
+
+  function initTermsGate(): void {
+    const gate = document.querySelector<HTMLElement>('[data-terms-gate]')
+    if (!gate) return
+
+    const path = window.location.pathname
+    if (BYPASS_PATHS.some((p) => path === p || path.startsWith(p + '/'))) {
+      gate.hidden = true
+      document.documentElement.style.overflow = ''
+      return
+    }
+
+    if (getStoredConsent()) {
+      gate.hidden = true
+      document.documentElement.style.overflow = ''
+      return
+    }
+
+    const scrollBox = gate.querySelector<HTMLElement>('[data-terms-scroll]')
+    const acceptBtn = gate.querySelector<HTMLButtonElement>('[data-terms-accept]')
+    const hint = gate.querySelector<HTMLElement>('[data-terms-hint]')
+    if (!scrollBox || !acceptBtn || !hint) return
+
+    gate.hidden = false
+    document.documentElement.style.overflow = 'hidden'
+
+    const checkScrolled = () => {
+      const atBottom =
+        scrollBox.scrollTop + scrollBox.clientHeight >= scrollBox.scrollHeight - 16
+      if (atBottom) {
+        acceptBtn.disabled = false
+        hint.textContent = 'Ready to accept'
+        hint.classList.add('is-ready')
+      }
+    }
+
+    // Check immediately in case the viewport/font size fits without scrolling.
+    requestAnimationFrame(checkScrolled)
+
+    if (!gate.dataset.bound) {
+      gate.dataset.bound = '1'
+      scrollBox.addEventListener('scroll', checkScrolled, { passive: true })
+
+      acceptBtn.addEventListener('click', () => {
+        if (acceptBtn.disabled) return
+
+        const record = {
+          accepted: true,
+          version: gate.dataset.termsVersion ?? '2026-08-07',
+          acceptedAt: new Date().toISOString(),
+          visitorId: makeVisitorId(),
+          page: window.location.pathname,
+          locale: navigator.language || undefined,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
+        }
+
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(record))
+        } catch {
+          /* private mode / storage quota */
+        }
+
+        gate.hidden = true
+        document.documentElement.style.overflow = ''
+
+        fetch('/api/terms-consent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(record),
+          keepalive: true,
+        }).catch(() => {
+          /* non-blocking */
+        })
+      })
+    }
+  }
+
+  document.addEventListener('astro:page-load', initTermsGate)
+</script>
+
+<style>
+  .terms-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: grid;
+    place-items: center;
+    padding: var(--gutter);
+  }
+
+  .terms-gate[hidden] {
+    display: none;
+  }
+
+  .terms-gate__backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgb(11 13 24 / 0.56);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+
+  .terms-gate__panel {
+    position: relative;
+    z-index: 1;
+    width: min(100%, 36rem);
+    background: var(--paper-pure);
+    color: var(--ink);
+    border: 1px solid var(--hair);
+    border-radius: 1rem;
+    box-shadow: var(--lift-2);
+    padding: clamp(var(--s-5), 3vw, var(--s-8));
+    display: grid;
+    gap: var(--s-5);
+  }
+
+  .terms-gate__head {
+    display: grid;
+    gap: var(--s-2);
+  }
+
+  .terms-gate__title {
+    color: var(--ink);
+  }
+
+  .terms-gate__sub {
+    font-size: var(--t-sm);
+    color: var(--ink-dim);
+    line-height: 1.5;
+  }
+
+  .terms-gate__scroll {
+    max-height: min(42vh, 18rem);
+    overflow-y: auto;
+    padding: var(--s-4);
+    background: var(--paper);
+    border: 1px solid var(--hair);
+    border-radius: 0.625rem;
+    display: grid;
+    gap: var(--s-3);
+    font-size: var(--t-sm);
+    line-height: 1.55;
+    color: var(--ink-dim);
+  }
+
+  .terms-gate__scroll h3 {
+    font-size: var(--t-sm);
+    font-weight: 600;
+    color: var(--ink);
+    margin-top: var(--s-1);
+  }
+
+  .terms-gate__scroll h3:first-child {
+    margin-top: 0;
+  }
+
+  .terms-gate__scroll a {
+    color: var(--accent-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .terms-gate__foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-4);
+  }
+
+  .terms-gate__meta {
+    display: grid;
+    gap: var(--s-1);
+  }
+
+  .terms-gate__hint {
+    font-size: var(--t-mono);
+    color: var(--ink-faint);
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  .terms-gate__hint.is-ready {
+    color: var(--accent-ink);
+  }
+
+  .terms-gate__link {
+    font-size: var(--t-mono);
+    color: var(--ink-dim);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .terms-gate__accept:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+</style>
