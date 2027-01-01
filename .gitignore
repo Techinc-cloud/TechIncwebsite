@@ -4,6 +4,8 @@ node_modules/
 *.log
 *.zip
 website-deploy/
+data/
+website/data/
 .env
 .env.*
 !.env.example
