@@ -1,8 +1,9 @@
 ---
 title: "Beyond the everyday work: Techincglobal's journey to PMM-3"
 description: "How looking inward, learning and adapting helped us grow as a team and earn PMM Level 3 under Frappe's Partner Maturity Model (PMM)."
-published: 2026-11-30
+published: 2027-01-01
 topic: "Company"
+authorName: "Viraji Ogodapola"
 readingMinutes: 5
 faq:
   - q: "What is Frappe Partner Maturity Model (PMM) Level 3?"
@@ -10,8 +11,6 @@ faq:
   - q: "How did Techincglobal apply Frappe to its own operations for PMM-3?"
     a: "Techincglobal brought sales into a CRM on Frappe Cloud, moved project management and customer support into its internal ERP system, introduced SLA and quality metric dashboards, and formalized Sales-to-Implementation and Implementation-to-Support handovers with e-signed BRDs."
 ---
-*by Viraji Ogodapola*
-
 ***"For the things we have to learn before we can do them, we learn by doing them."*** **— Aristotle, [*Nicomachean Ethics*](https://classics.mit.edu/Aristotle/nicomachaen.2.ii.html)**
 
 In an ERP context, this wise quote by Aristotle translates into tackling the difficult things first: putting processes in place, documenting standard workflows, and bringing routine practices into a structured system. These tasks may seem cumbersome and tedious at first, but getting the fundamentals right makes the bigger challenges easier to manage later. By taking care of the groundwork today, we build a firm foundation for what lies ahead.

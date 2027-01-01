@@ -38,7 +38,9 @@ const articleSchema = {
         url: abs(`/team/${author.slug}`),
         ...(author.image ? { image: abs(author.image) } : {}),
       }
-    : { '@type': 'Organization', name: COMPANY.name, url: COMPANY.url },
+    : post.data.authorName
+      ? { '@type': 'Person', name: post.data.authorName }
+      : { '@type': 'Organization', name: COMPANY.name, url: COMPANY.url },
   publisher: { '@id': `${COMPANY.url}/#organization` },
   mainEntityOfPage: abs(`/blog/${post.id}`),
   articleSection: post.data.topic,
@@ -84,7 +86,7 @@ const articleSchema = {
           <span>{author.name}</span>
         </a>
       ) : (
-        <span>{COMPANY.name}</span>
+        <span>{post.data.authorName ?? COMPANY.name}</span>
       )
     }
   </p>
