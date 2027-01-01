@@ -85,6 +85,8 @@ const TERMS_VERSION = '2026-08-07'
 </div>
 
 <script>
+  import { refreshScroll, startScroll, stopScroll } from '@/lib/scroll'
+
   const STORAGE_KEY = 'techinc_terms_accepted_v1'
   const BYPASS_PATHS = ['/terms', '/privacy-policy', '/submissions']
 
@@ -113,13 +115,13 @@ const TERMS_VERSION = '2026-08-07'
     const path = window.location.pathname
     if (BYPASS_PATHS.some((p) => path === p || path.startsWith(p + '/'))) {
       gate.hidden = true
-      document.documentElement.style.overflow = ''
+      startScroll()
       return
     }
 
     if (getStoredConsent()) {
       gate.hidden = true
-      document.documentElement.style.overflow = ''
+      startScroll()
       return
     }
 
@@ -129,7 +131,7 @@ const TERMS_VERSION = '2026-08-07'
     if (!scrollBox || !acceptBtn || !hint) return
 
     gate.hidden = false
-    document.documentElement.style.overflow = 'hidden'
+    stopScroll()
 
     const checkScrolled = () => {
       const atBottom =
@@ -168,7 +170,7 @@ const TERMS_VERSION = '2026-08-07'
         }
 
         gate.hidden = true
-        document.documentElement.style.overflow = ''
+        startScroll()
         refreshScroll()
 
         fetch('/api/terms-consent', {
