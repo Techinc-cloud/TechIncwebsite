@@ -132,6 +132,10 @@ const TERMS_VERSION = '2026-08-07'
 
     gate.hidden = false
     stopScroll()
+    // Ensure Lenis is also stopped if initScroll() runs after this listener.
+    requestAnimationFrame(() => {
+      if (!gate.hidden) stopScroll()
+    })
 
     const checkScrolled = () => {
       const atBottom =
