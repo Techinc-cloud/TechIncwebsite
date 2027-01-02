@@ -1,9 +1,9 @@
 /**
  * World layout and camera flight path.
  *
- * The world is a white architectural model of a working site, seen from above at
- * a consistent downward angle — the "table-top model" framing that makes the 3D
- * read as a designed object rather than a game level.
+ * The world is a Sri Lankan city and its hinterland seen from the air: Colombo
+ * towers round a lotus-shaped core, a port on the coast, tea slopes and paddy
+ * between the districts.
  *
  * The world tells the story in five beats:
  *
@@ -12,7 +12,7 @@
  *   02 DEPARTMENTS  six DISTRICTS ringing the core, each a recognisable kind of
  *                   company — construction, warehousing, manufacturing,
  *                   accounts, sales, people — each tinted, each still separate
- *   03 THE CORE     the monolith at world origin: Frappe, one database
+ *   03 THE CORE     the lotus tower at world origin: Frappe, one database
  *   04 WIRING       the conduits light in sequence, one department at a time
  *   05 AFTER        the same city as beat 02, seen from above, fully connected
  *
@@ -25,9 +25,17 @@
 
 import { CatmullRomCurve3, Vector3 } from 'three'
 
+import type { PropName } from './props'
+import type { MatKey } from './surfaces'
+
 /* -------------------------------------------------------------------------- */
 /*  Places                                                                     */
 /* -------------------------------------------------------------------------- */
+
+export interface Mix {
+  prop: PropName
+  count: number
+}
 
 export interface District {
   key: string
@@ -39,16 +47,16 @@ export interface District {
   radius: number
   seed: number
   /** Prop mix, resolved against the library in city.ts. */
-  mix: { prop: string; count: number }[]
+  mix: Mix[]
   /** Height the conduit terminates at. */
   anchorHeight: number
   /**
-   * Faint district tint, applied to the ground apron and the conduit.
-   *
-   * Deliberately barely-there, around 10% saturation. Enough that the eye reads
-   * the districts as distinct places, not enough to break the white-model look.
+   * Faint district tint for the paving. The conduit takes the same hue at full
+   * strength.
    */
   accent: number
+  /** Ground finish of the apron. Tinted paving when omitted. */
+  ground?: MatKey
   /** How many people walk this district. */
   crowd: number
 }
@@ -61,17 +69,21 @@ export const DISTRICTS: District[] = [
     label: 'Construction & Projects',
     stage: 'departments',
     at: new Vector3(-196, 0, 52),
-    radius: 46,
+    radius: 60,
+    ground: 'laterite',
     seed: 6449,
     anchorHeight: 15,
-    accent: 0xecdcc9, // terracotta — work in progress
+    accent: 0xe2b184, // terracotta — work in progress
     crowd: 22,
     mix: [
       { prop: 'crane', count: 3 },
-      { prop: 'scaffoldFrame', count: 3 },
-      { prop: 'siteHuts', count: 4 },
-      { prop: 'containerStack', count: 2 },
+      { prop: 'scaffoldFrame', count: 4 },
+      { prop: 'siteHuts', count: 2 },
+      { prop: 'containerStack', count: 1 },
       { prop: 'palletYard', count: 2 },
+      { prop: 'truck', count: 3 },
+      { prop: 'tuktuk', count: 3 },
+      { prop: 'palm', count: 8 },
     ],
   },
   {
@@ -79,17 +91,19 @@ export const DISTRICTS: District[] = [
     label: 'Warehousing & Distribution',
     stage: 'departments',
     at: new Vector3(96, 0, -150),
-    radius: 50,
+    radius: 64,
     seed: 3163,
     anchorHeight: 13,
-    accent: 0xd2e2ca, // sage — movement and flow
+    accent: 0xbfd6ae, // sage — movement and flow
     crowd: 20,
     mix: [
-      { prop: 'warehouse', count: 3 },
-      { prop: 'containerStack', count: 5 },
-      { prop: 'rackRow', count: 4 },
-      { prop: 'gantryCrane', count: 2 },
-      { prop: 'palletYard', count: 3 },
+      { prop: 'warehouse', count: 4 },
+      { prop: 'containerStack', count: 4 },
+      { prop: 'rackRow', count: 3 },
+      { prop: 'gantryCrane', count: 1 },
+      { prop: 'palletYard', count: 2 },
+      { prop: 'truck', count: 6 },
+      { prop: 'palm', count: 6 },
     ],
   },
   {
@@ -97,19 +111,21 @@ export const DISTRICTS: District[] = [
     label: 'Manufacturing',
     stage: 'departments',
     at: new Vector3(-78, 0, -168),
-    radius: 52,
+    radius: 66,
     seed: 2087,
     anchorHeight: 14,
-    accent: 0xe6d9c2, // warm sand — heat and process
+    accent: 0xe3cb98, // warm sand — heat and process
     crowd: 24,
     mix: [
       { prop: 'sawtoothFactory', count: 3 },
-      { prop: 'coolingTower', count: 2 },
-      { prop: 'chimney', count: 3 },
-      { prop: 'siloCluster', count: 2 },
-      { prop: 'tank', count: 3 },
-      { prop: 'pipeRack', count: 3 },
-      { prop: 'conveyor', count: 2 },
+      { prop: 'teaFactory', count: 1 },
+      { prop: 'chimney', count: 2 },
+      { prop: 'siloCluster', count: 1 },
+      { prop: 'tank', count: 2 },
+      { prop: 'conveyor', count: 1 },
+      { prop: 'truck', count: 4 },
+      { prop: 'tree', count: 8 },
+      { prop: 'palm', count: 8 },
     ],
   },
   {
@@ -117,17 +133,20 @@ export const DISTRICTS: District[] = [
     label: 'Finance & Accounts',
     stage: 'departments',
     at: new Vector3(188, 0, 18),
-    radius: 44,
+    radius: 56,
     seed: 1041,
     anchorHeight: 16,
-    accent: 0xcfdfeb, // cool blue — the ledger
+    accent: 0xb4cfe4, // cool blue — the ledger
     crowd: 18,
     mix: [
-      { prop: 'vaultBlock', count: 1 },
-      { prop: 'landmarkTower', count: 1 },
-      { prop: 'officeTower', count: 8 },
+      { prop: 'roundTower', count: 1 },
+      { prop: 'landmarkTower', count: 2 },
+      { prop: 'colonialBlock', count: 1 },
+      { prop: 'officeTower', count: 5 },
       { prop: 'plaza', count: 1 },
-      { prop: 'tree', count: 16 },
+      { prop: 'tuktuk', count: 6 },
+      { prop: 'tree', count: 8 },
+      { prop: 'palm', count: 16 },
     ],
   },
   {
@@ -135,18 +154,21 @@ export const DISTRICTS: District[] = [
     label: 'Sales & CRM',
     stage: 'departments',
     at: new Vector3(152, 0, 168),
-    radius: 42,
+    radius: 56,
     seed: 4271,
     anchorHeight: 17,
-    accent: 0xdfd7ec, // violet — the pipeline
+    accent: 0xcbb9e4, // violet — the pipeline
     crowd: 24,
     mix: [
-      { prop: 'landmarkTower', count: 2 },
-      { prop: 'officeTower', count: 8 },
-      { prop: 'cabinetRow', count: 2 },
+      { prop: 'landmarkTower', count: 1 },
+      { prop: 'officeTower', count: 5 },
+      { prop: 'storefrontRow', count: 2 },
       { prop: 'plaza', count: 1 },
-      { prop: 'solarField', count: 1 },
-      { prop: 'tree', count: 14 },
+      { prop: 'kade', count: 3 },
+      { prop: 'bus', count: 2 },
+      { prop: 'tuktuk', count: 8 },
+      { prop: 'palm', count: 16 },
+      { prop: 'tree', count: 6 },
     ],
   },
   {
@@ -154,17 +176,20 @@ export const DISTRICTS: District[] = [
     label: 'HR & Payroll',
     stage: 'departments',
     at: new Vector3(-58, 0, 182),
-    radius: 46,
+    radius: 60,
+    ground: 'lawn',
     seed: 5393,
     anchorHeight: 12,
-    accent: 0xcde5e2, // teal — people
+    accent: 0xa9dcd4, // teal — people
     crowd: 34,
     mix: [
       { prop: 'campusBlock', count: 2 },
-      { prop: 'officeTower', count: 4 },
-      { prop: 'plaza', count: 2 },
-      { prop: 'solarField', count: 1 },
-      { prop: 'tree', count: 26 },
+      { prop: 'pavilion', count: 1 },
+      { prop: 'house', count: 5 },
+      { prop: 'plaza', count: 1 },
+      { prop: 'frangipani', count: 14 },
+      { prop: 'palm', count: 18 },
+      { prop: 'tree', count: 10 },
     ],
   },
 ]
@@ -184,9 +209,11 @@ export interface Outpost {
   crowd: number
   /** Shown in explore mode once you are standing inside its footprint. */
   blurb: string
-  mix: { prop: string; count: number }[]
-  /** Radius of a water plate under the outpost, for the port. */
-  water?: number
+  mix: Mix[]
+  /** Hand-placed pieces, offset from `at`, laid before the random mix. */
+  fixed?: { prop: PropName; dx: number; dz: number; yaw: number }[]
+  /** Ground finish of the apron. Tinted paving when omitted. */
+  ground?: MatKey
   /** Index of the DISTRICT this outpost is served by, for its access road. */
   servedBy: number
 }
@@ -214,49 +241,58 @@ export const OUTPOSTS: Outpost[] = [
     key: 'port',
     label: 'The port — import & export',
     at: new Vector3(352, 0, -300),
-    radius: 74,
+    radius: 92,
+    ground: 'concrete',
     seed: 3301,
     accent: 0xc9dced,
     crowd: 26,
-    water: 150,
     servedBy: 1, // warehousing
     blurb:
       'Purchase Orders arriving as steel. Landed cost is freight, duty and clearing allocated back to the item, not absorbed into overhead.',
+    // Cranes along the quay, boom out over the water; the ship lies alongside.
+    fixed: [
+      { prop: 'quayCrane', dx: -45, dz: -31, yaw: (3 * Math.PI) / 4 },
+      { prop: 'quayCrane', dx: -7, dz: 7, yaw: (3 * Math.PI) / 4 },
+      { prop: 'quayCrane', dx: 31, dz: 45, yaw: (3 * Math.PI) / 4 },
+      { prop: 'shipHull', dx: 27, dz: -27, yaw: -Math.PI / 4 },
+      { prop: 'lighthouse', dx: 66, dz: 70, yaw: 0 },
+    ],
     mix: [
-      { prop: 'quayCrane', count: 3 },
-      { prop: 'shipHull', count: 1 },
-      { prop: 'containerStack', count: 9 },
+      { prop: 'containerStack', count: 12 },
       { prop: 'warehouse', count: 2 },
       { prop: 'gantryCrane', count: 2 },
-      { prop: 'truck', count: 5 },
-      { prop: 'streetLamp', count: 8 },
+      { prop: 'truck', count: 8 },
+      { prop: 'palm', count: 8 },
     ],
   },
   {
     key: 'retail',
     label: 'The high street — retail & e-commerce',
     at: new Vector3(-372, 0, 96),
-    radius: 64,
+    radius: 68,
     seed: 5527,
     accent: 0xead6d6,
     crowd: 44,
-    servedBy: 4, // sales
+    servedBy: 0, // nearest: a road from sales would cut through people
     blurb:
       'One stock position across counter, warehouse and web. The POS sale and the online order write the same Stock Ledger Entry.',
     mix: [
-      { prop: 'storefrontRow', count: 4 },
-      { prop: 'plaza', count: 2 },
-      { prop: 'officeTower', count: 3 },
-      { prop: 'streetLamp', count: 14 },
-      { prop: 'tree', count: 22 },
-      { prop: 'truck', count: 3 },
+      { prop: 'storefrontRow', count: 5 },
+      { prop: 'colonialBlock', count: 1 },
+      { prop: 'plaza', count: 1 },
+      { prop: 'kade', count: 6 },
+      { prop: 'tuktuk', count: 14 },
+      { prop: 'bus', count: 3 },
+      { prop: 'tree', count: 10 },
+      { prop: 'palm', count: 18 },
     ],
   },
   {
     key: 'health',
     label: 'The hospital — healthcare',
     at: new Vector3(-268, 0, 330),
-    radius: 62,
+    radius: 66,
+    ground: 'lawn',
     seed: 7717 ^ 0x11,
     accent: 0xd4e6e0,
     crowd: 38,
@@ -264,19 +300,21 @@ export const OUTPOSTS: Outpost[] = [
     blurb:
       'Pharmacy stock with expiry control, and clinical billing that reaches finance without a second system in between.',
     mix: [
-      { prop: 'hospitalBlock', count: 2 },
+      { prop: 'hospitalBlock', count: 1 },
       { prop: 'campusBlock', count: 1 },
       { prop: 'officeTower', count: 2 },
-      { prop: 'plaza', count: 1 },
-      { prop: 'streetLamp', count: 10 },
-      { prop: 'tree', count: 20 },
+      { prop: 'house', count: 3 },
+      { prop: 'tuktuk', count: 5 },
+      { prop: 'tree', count: 12 },
+      { prop: 'palm', count: 18 },
     ],
   },
   {
     key: 'campus',
     label: 'The campus — education',
     at: new Vector3(60, 0, 392),
-    radius: 70,
+    radius: 78,
+    ground: 'lawn',
     seed: 6151,
     accent: 0xdde3cd,
     crowd: 52,
@@ -284,19 +322,21 @@ export const OUTPOSTS: Outpost[] = [
     blurb:
       'Admissions, fee schedules and staff payroll on one platform, so the arrears report and the ledger agree by construction.',
     mix: [
-      { prop: 'campusBlock', count: 3 },
-      { prop: 'sportsField', count: 1 },
-      { prop: 'landmarkTower', count: 1 },
-      { prop: 'plaza', count: 2 },
-      { prop: 'streetLamp', count: 12 },
-      { prop: 'tree', count: 34 },
+      { prop: 'cricketGround', count: 1 },
+      { prop: 'clockHall', count: 1 },
+      { prop: 'campusBlock', count: 2 },
+      { prop: 'pavilion', count: 1 },
+      { prop: 'tree', count: 20 },
+      { prop: 'palm', count: 18 },
+      { prop: 'frangipani', count: 10 },
     ],
   },
   {
     key: 'energy',
     label: 'The utility — power & process',
     at: new Vector3(-130, 0, -372),
-    radius: 68,
+    radius: 72,
+    ground: 'laterite',
     seed: 4409,
     accent: 0xe4dfc8,
     crowd: 14,
@@ -304,20 +344,21 @@ export const OUTPOSTS: Outpost[] = [
     blurb:
       'Assets with maintenance schedules, meters and consumption booked against cost centres rather than estimated at year end.',
     mix: [
-      { prop: 'coolingTower', count: 3 },
-      { prop: 'solarField', count: 4 },
+      { prop: 'solarField', count: 6 },
       { prop: 'tank', count: 4 },
-      { prop: 'pipeRack', count: 3 },
-      { prop: 'pylon', count: 4 },
-      { prop: 'chimney', count: 2 },
+      { prop: 'pipeRack', count: 2 },
+      { prop: 'chimney', count: 3 },
       { prop: 'siteHuts', count: 2 },
+      { prop: 'teaFactory', count: 1 },
+      { prop: 'tree', count: 10 },
+      { prop: 'palm', count: 8 },
     ],
   },
   {
     key: 'depot',
     label: 'The depot — fleet & field service',
     at: new Vector3(398, 0, 66),
-    radius: 58,
+    radius: 64,
     seed: 2963,
     accent: 0xdcd9e6,
     crowd: 20,
@@ -328,10 +369,11 @@ export const OUTPOSTS: Outpost[] = [
       { prop: 'waterTower', count: 1 },
       { prop: 'fuelStation', count: 1 },
       { prop: 'warehouse', count: 2 },
-      { prop: 'truck', count: 9 },
-      { prop: 'palletYard', count: 3 },
-      { prop: 'siteHuts', count: 3 },
-      { prop: 'streetLamp', count: 8 },
+      { prop: 'bus', count: 9 },
+      { prop: 'truck', count: 6 },
+      { prop: 'tuktuk', count: 8 },
+      { prop: 'siteHuts', count: 1 },
+      { prop: 'palm', count: 10 },
     ],
   },
 ]
@@ -358,36 +400,38 @@ export const DERELICT = {
   seed: 7717,
   mix: [
     { prop: 'warehouse', count: 2 },
-    { prop: 'officeTower', count: 3 },
-    { prop: 'siloCluster', count: 1 },
-    { prop: 'containerStack', count: 2 },
-    { prop: 'siteHuts', count: 2 },
-  ],
+    { prop: 'storefrontRow', count: 1 },
+    { prop: 'house', count: 4 },
+    { prop: 'officeTower', count: 1 },
+    { prop: 'containerStack', count: 1 },
+    { prop: 'brokenPipe', count: 5 },
+    { prop: 'tree', count: 8 },
+  ] satisfies Mix[],
 }
 
-/** Five platforms climbing away to the south-east — the NXTGEN phases. */
+/** Five roof gardens climbing away to the south-east: the NXTGEN phases. */
 export const ASCENT = {
-  start: new Vector3(258, 3, 200),
-  step: new Vector3(26, 19, 46),
+  start: new Vector3(258, 6.8, 200),
+  step: new Vector3(26, 6.8, 46),
   count: 5,
-  size: 38,
+  size: 30,
 }
 
-/**
- * The ground quad, sized so its edge is never visible.
- *
- * Explore mode can put the camera 820 units out and 430 up, looking at the
- * horizon — and at that vantage the old 3000-unit plane showed its own corner as
- * a hard diagonal against the sky, because the ground's radial fade resolves to
- * a flat sky colour while the sky behind it is a gradient, so the two never
- * quite matched. The fix is distance, not blending: at 8000 the nearest edge
- * from the furthest reachable point is about 3200 units away, which is past the
- * far plane of even the high-altitude fog, so it is fully atmosphere by then.
- */
-export const GROUND_SIZE = 8000
+/** The ocean is one great disc, so the coast past the port is a natural curve.
+ *  Its edge runs through the port's position, along the quay. */
+export const SEA = { at: new Vector3(719, 0, -667), radius: 519 }
 
-/** Unique stage keys that own at least one district, in flight order. */
-export const DISTRICT_STAGES = [...new Set(DISTRICTS.map((d) => d.stage))]
+/** A city lake between the finance district and the port road. */
+export const LAKE = { at: new Vector3(268, 0, -98), radius: 40 }
+
+/** One-off landmarks in open country. */
+export const LANDMARKS: { prop: PropName; at: Vector3; yaw: number; clear: number }[] = [
+  { prop: 'stupa', at: new Vector3(-292, 0, 212), yaw: 0, clear: 36 },
+  { prop: 'rockFortress', at: new Vector3(-560, 0, -96), yaw: 0.5, clear: 82 },
+]
+
+/** Big enough that its edge is always beyond the far end of the fog. */
+export const GROUND_SIZE = 8000
 
 /* -------------------------------------------------------------------------- */
 /*  Camera keyframes                                                           */
@@ -398,6 +442,8 @@ export interface Keyframe {
   pos: [number, number, number]
   look: [number, number, number]
   fov?: number
+  /** 0 day, 1 dusk. The city lights up as it is connected. */
+  dusk: number
 }
 
 /**
@@ -411,25 +457,25 @@ export interface Keyframe {
 export const KEYFRAMES: Keyframe[] = [
   // 00 — establishing. Whole site, model low in frame so the headline owns the
   // upper half.
-  { key: 'origin', pos: [262, 300, 412], look: [0, 96, 0], fov: 38 },
+  { key: 'origin', pos: [262, 300, 412], look: [0, 96, 0], fov: 38, dusk: 0 },
 
   // 01 — BEFORE. Down among the derelict yard: off-grid, unlit, unwired.
-  { key: 'problem', pos: [-222, 74, -178], look: [-306, 10, -268], fov: 44 },
+  { key: 'problem', pos: [-222, 74, -178], look: [-306, 10, -268], fov: 44, dusk: 0.1 },
 
   // 02 — DEPARTMENTS. High and wide over the whole ring, so all six read at
   // once as separate, tinted, unconnected places. The core is deliberately not
   // the subject yet.
-  { key: 'departments', pos: [-16, 330, 396], look: [-4, 6, 6], fov: 40 },
+  { key: 'departments', pos: [-16, 330, 396], look: [-4, 6, 6], fov: 40, dusk: 0.25 },
 
-  // 03 — THE CORE. Drop onto the monolith at close range.
-  { key: 'core', pos: [84, 76, 94], look: [0, 22, 0], fov: 40 },
+  // 03 — THE CORE. Drop in beside the tower.
+  { key: 'core', pos: [92, 62, 102], look: [0, 31, 0], fov: 40, dusk: 0.6 },
 
   // 04 — WIRING. Pull back to mid-height on the opposite side, where the
   // conduits leaving the core are the dominant shape in frame.
-  { key: 'connected', pos: [-104, 158, -66], look: [40, 10, 40], fov: 46 },
+  { key: 'connected', pos: [-104, 158, -66], look: [40, 10, 40], fov: 46, dusk: 1 },
 
   // 05 — AFTER. A true overhead: the same city as stage 02, now fully lit.
-  { key: 'unified', pos: [96, 392, 356], look: [-8, 0, 24], fov: 34 },
+  { key: 'unified', pos: [96, 392, 356], look: [-8, 0, 24], fov: 34, dusk: 0.9 },
 ]
 
 export const STAGE_KEYS = KEYFRAMES.map((k) => k.key)
@@ -546,4 +592,16 @@ export function conduitLevel(index: number, total: number, progress: number): nu
   if (progress <= from) return 0
   if (progress >= to) return 1
   return (progress - from) / (to - from)
+}
+
+export function duskAt(progress: number): number {
+  const { index, local } = stageAt(progress)
+  const a = KEYFRAMES[index]!.dusk
+  return a + (KEYFRAMES[index + 1]!.dusk - a) * local
+}
+
+/** How much colour is drained from the picture: all of it belongs to the "before" stage. */
+export function drainAt(progress: number): number {
+  const away = Math.abs(progress * (STAGE_COUNT - 1) - STAGE_KEYS.indexOf('problem'))
+  return Math.max(0, 1 - away) * 0.45
 }

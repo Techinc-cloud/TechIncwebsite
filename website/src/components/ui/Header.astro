@@ -104,33 +104,55 @@ import { NAV, COMPANY } from '@/lib/data/company'
     left: 0;
     right: 0;
     z-index: var(--z-header);
-    /* No background by default — it floats over the pale sky field, exactly as
-       the reference does. A blur only appears once you have scrolled onto the
-       content sections, where the links would otherwise collide. */
-    border-bottom: 1px solid transparent;
-    transition:
-      background var(--dur) var(--ease-out),
-      border-color var(--dur) var(--ease-out);
+    pointer-events: none;
   }
 
-  /* Tinted to the paper rather than pure white: against the deepened content
-     background a white bar reads as a stray panel, and the hairline gives the
-     bar an edge instead of letting it dissolve mid-scroll. */
-  .site-header.is-stuck {
-    background: rgb(245 246 248 / 0.82);
-    backdrop-filter: blur(16px) saturate(1.4);
-    -webkit-backdrop-filter: blur(16px) saturate(1.4);
-    border-bottom-color: var(--hair);
+  .site-header .skip,
+  .site-header__inner,
+  .mobile-nav {
+    pointer-events: auto;
   }
 
   .site-header__inner {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
+    width: 100%;
     height: var(--header-h);
     max-width: var(--max);
     margin-inline: auto;
     padding-inline: var(--gutter);
+    background: rgb(255 255 255 / 0);
+    border: 1px solid transparent;
+    border-radius: 0;
+    box-shadow: none;
+    transform: translateY(0);
+    transition:
+      max-width 480ms cubic-bezier(0.22, 1, 0.36, 1),
+      height 480ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding-inline 480ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 480ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-radius 480ms cubic-bezier(0.22, 1, 0.36, 1),
+      background 360ms var(--ease-out),
+      border-color 360ms var(--ease-out),
+      box-shadow 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Floating curved pill once the user scrolls past the top blend zone. */
+  .site-header.is-stuck:not(.is-menu-open) .site-header__inner {
+    max-width: min(74rem, calc(100% - (var(--gutter) * 1.5)));
+    height: 3.75rem;
+    padding-inline: clamp(1rem, 2vw, 1.5rem);
+    transform: translateY(0.75rem);
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.84);
+    backdrop-filter: blur(18px) saturate(1.45);
+    -webkit-backdrop-filter: blur(18px) saturate(1.45);
+    border-color: rgb(213 218 226 / 0.85);
+    box-shadow:
+      0 12px 32px -12px rgb(11 13 24 / 0.14),
+      0 2px 6px -1px rgb(11 13 24 / 0.05),
+      inset 0 1px 0 rgb(255 255 255 / 0.75);
   }
 
   .site-header__brand {
@@ -149,6 +171,11 @@ import { NAV, COMPANY } from '@/lib/data/company'
     display: flex;
     align-items: center;
     gap: var(--s-6);
+    transition: gap 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .site-header.is-stuck:not(.is-menu-open) .site-nav__list {
+    gap: var(--s-5);
   }
 
   .site-nav__item {
@@ -176,7 +203,7 @@ import { NAV, COMPANY } from '@/lib/data/company'
   /* Hover/focus dropdown. No JS: focus-within makes it keyboard usable. */
   .site-menu {
     position: absolute;
-    top: 100%;
+    top: calc(100% + 0.45rem);
     left: calc(var(--s-4) * -1);
     min-width: 18rem;
     padding: var(--s-3);
@@ -193,6 +220,14 @@ import { NAV, COMPANY } from '@/lib/data/company'
       opacity var(--dur-fast) var(--ease-out),
       transform var(--dur-fast) var(--ease-out),
       visibility var(--dur-fast);
+  }
+
+  /* Invisible hover bridge across the gap below the pill. */
+  .site-menu::before {
+    content: '';
+    position: absolute;
+    inset: -0.6rem 0 auto 0;
+    height: 0.6rem;
   }
 
   .site-nav__item:hover .site-menu,
@@ -278,13 +313,21 @@ import { NAV, COMPANY } from '@/lib/data/company'
     flex-direction: column !important;
     overflow: hidden !important;
     border-bottom: none !important;
+    pointer-events: auto !important;
   }
 
   .site-header.is-menu-open .site-header__inner,
   .site-header:has(.site-header__burger[aria-expanded='true']) .site-header__inner {
     flex-shrink: 0;
     width: 100%;
+    max-width: none;
+    height: var(--header-h);
+    padding-inline: var(--gutter);
+    transform: none;
+    border-radius: 0;
+    box-shadow: none;
     background: #ffffff;
+    border: 0;
     border-bottom: 1px solid var(--hair);
   }
 
@@ -377,6 +420,12 @@ import { NAV, COMPANY } from '@/lib/data/company'
     }
     .site-header__inner {
       grid-template-columns: auto 1fr;
+    }
+    .site-header.is-stuck:not(.is-menu-open) .site-header__inner {
+      max-width: calc(100% - 1.5rem);
+      height: 3.5rem;
+      padding-inline: 1rem 1.15rem;
+      transform: translateY(0.6rem);
     }
     .site-header__brand {
       justify-self: start;

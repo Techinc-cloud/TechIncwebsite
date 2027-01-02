@@ -3,9 +3,9 @@
  *
  * Ordering matters and is deliberate:
  *   1. Reveal observer + scroll runtime start immediately — these affect content.
- *   2. The WebGL journey is deferred until after the browser has painted and
- *      gone idle, so the 3D bundle can never delay LCP. Everything readable is
- *      already in the static HTML; the canvas is decoration.
+ *   2. The WebGL journey downloads straight away but only starts once the browser
+ *      is idle. The HTML already shows the copy over a still of the opening
+ *      frame, and the live scene fades in over that still.
  */
 
 import { initScroll, refreshScroll, teardownTriggers, prefersReducedMotion } from './scroll'
@@ -65,12 +65,17 @@ function initReveal(): void {
   targets.forEach((el) => revealObserver!.observe(el))
 }
 
-/** Header shrinks and gains a hairline once the page has moved. */
+/** Header detaches into a floating curved pill once the page has moved. */
 function initHeader(): void {
   const header = document.querySelector<HTMLElement>('.site-header')
   if (!header) return
+  let stuck: boolean | null = null
   const onScroll = () => {
-    header.classList.toggle('is-stuck', window.scrollY > 24)
+    const next = window.scrollY > 32
+    if (next !== stuck) {
+      stuck = next
+      header.classList.toggle('is-stuck', next)
+    }
   }
   onScroll()
   window.addEventListener('scroll', onScroll, { passive: true })
@@ -99,20 +104,25 @@ function initJourney(): void {
           .requestIdleCallback(fn, { timeout: 2000 })
       : setTimeout(fn, 400)
 
-  idle(() => {
-    // The mount can be swapped out between scheduling and running this.
-    if (!mount.isConnected || generation !== bootGeneration) return
-    import('./three/journey')
-      .then(({ startJourney }) => {
+  // Download at once, start when idle. The poster is already on screen.
+  const failed = (err: unknown) => {
+    console.warn('[journey] WebGL unavailable, using static fallback', err)
+    mount.setAttribute('data-journey-state', 'failed')
+  }
+  import('./three/journey')
+    .then(({ startJourney }) =>
+      idle(() => {
+        // The mount can be swapped out between scheduling and running this.
         if (!mount.isConnected || generation !== bootGeneration) return
         journeyStarted = true
-        startJourney(mount)
-      })
-      .catch((err) => {
-        console.warn('[journey] WebGL unavailable, using static fallback', err)
-        mount.setAttribute('data-journey-state', 'failed')
-      })
-  })
+        try {
+          startJourney(mount)
+        } catch (err) {
+          failed(err)
+        }
+      }),
+    )
+    .catch(failed)
 }
 
 export function boot(): void {

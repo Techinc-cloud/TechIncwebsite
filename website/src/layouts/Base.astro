@@ -102,6 +102,7 @@ const jsonld = graph(
       if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
     </script>
 
+    <slot name="head" />
     <ClientRouter />
   </head>
 

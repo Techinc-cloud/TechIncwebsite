@@ -1,62 +1,30 @@
 /**
- * Materials.
+ * Palette, shared clocks, and the handful of bespoke shaders: conduits, their dot
+ * trail, and the sky. The city itself is drawn by surfaces.ts.
  *
- * The look is a white architectural model photographed on a pale ice-blue
- * field: soft-shaded near-white volumes, real soft shadows, distance haze that
- * dissolves into the background colour. No wireframes, no glow on the models.
- *
- * Getting this right is almost entirely about *value range*. Everything sits
- * between roughly 0.80 and 0.98 luminance, so form is described by very small
- * differences in shading plus the shadows underneath. That is why the lights
- * are strong and the ambient is warm-neutral rather than dark: a normal
- * three-point setup would crush this palette into flat grey.
- *
- * The single exception to the achromatic rule is the conduit, which is the one
- * element allowed to emit — and it emits above 1.0 so that bloom picks it up
- * while the near-white models, sitting below the bloom threshold, do not.
+ * Every ShaderMaterial here ends with three's tone-mapping and colour-space
+ * chunks. They are no-ops when rendering into the post chain and do the
+ * conversion when rendering straight to the canvas, so all tiers match.
  */
 
-import {
-  AdditiveBlending,
-  Color,
-  DoubleSide,
-  MeshStandardMaterial,
-  ShaderMaterial,
-  Uniform,
-} from 'three'
+import { BackSide, Color, DoubleSide, ShaderMaterial, Uniform, Vector3 } from 'three'
 
 /* -------------------------------------------------------------------------- */
 /*  Palette — mirrors the CSS custom properties in styles/global.css           */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Palette.
- *
- * The values are spread wider than they look, and deliberately so. On a
- * white-on-white subject the eye needs a real ladder of tones to read form, and
- * the tone curve in the grade pass compresses whatever it is given — so the
- * source values have to start further apart than the final image suggests.
- *
- * The ground is a distinctly cooler, deeper blue than the models. That
- * separation is what makes white structures sit *on* a surface rather than
- * dissolve into it, and it is the main reason the reference's models read as
- * physical objects.
- */
+/** `sky*` must track the CSS `--sky-*` field or the canvas edge shows where the
+ *  two meet. The rest colours the assessment lattice and the turbine rotors. */
 export const PALETTE = {
   /** Background / fog. Must track the CSS `--sky-*` field or the canvas edge
    *  becomes visible where the two meet. */
   sky: 0xdde8f3,
   skyFar: 0xd2e0ee,
-  /** Ground: cooler and deeper than any model tone. */
-  ground: 0xcfdeeb,
-  /** District aprons: a step up from the ground, a step below the models. */
   plate: 0xdae6f1,
   /** Model whites, lightest to darkest. */
   shellLight: 0xffffff,
   shell: 0xf0f4f9,
   shellMid: 0xd2dce8,
-  shellDark: 0xa9b8c9,
-  ink: 0x0b0d18,
 }
 
 /* -------------------------------------------------------------------------- */
@@ -66,104 +34,21 @@ export const PALETTE = {
 export const uTime = new Uniform(0)
 export const uSpeed = new Uniform(0)
 export const uProgress = new Uniform(0)
+/** 0 day, 1 dusk. The evening comes on as the story connects the city. */
+export const uDusk = new Uniform(0)
+/** How far the lamps, windows and the tower are lit, 0-1. Follows dusk. */
+export const uGlow = new Uniform(0)
+
+export function setDusk(dusk: number): void {
+  uDusk.value = dusk
+  const t = Math.min(1, Math.max(0, (dusk - 0.2) / 0.6))
+  uGlow.value = t * t * (3 - 2 * t)
+}
 
 export function tickMaterials(elapsed: number, speed: number, progress: number): void {
   uTime.value = elapsed
   uSpeed.value = speed
   uProgress.value = progress
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Model shells                                                               */
-/* -------------------------------------------------------------------------- */
-
-/**
- * High roughness with a trace of sheen. A fully matte white loses its edges
- * against the sky at grazing angles; a little specular keeps the silhouettes
- * legible where a roof meets the background.
- */
-const shell = (color: number, roughness = 0.82) =>
-  new MeshStandardMaterial({
-    color: new Color(color),
-    roughness,
-    metalness: 0,
-    // Flat-shaded facets read as a physical model rather than a render.
-    flatShading: false,
-  })
-
-/** Main body of every structure. */
-export const matShell = shell(PALETTE.shell, 0.84)
-/** Roofs, caps and upward-facing planes — catches the key light. */
-export const matShellLight = shell(PALETTE.shellLight, 0.78)
-/** Recesses, undersides, window bands. */
-export const matShellMid = shell(PALETTE.shellMid, 0.88)
-/** Deepest tone: openings, shadowed slots, tyres, machinery. */
-export const matShellDark = shell(PALETTE.shellDark, 0.9)
-
-/** Ground plate under each district — between the ground and the models. */
-export const matPlate = shell(PALETTE.plate, 0.95)
-
-/** The few genuinely dark details (figures, signage, apertures) that give the
- *  otherwise-white scene a sense of contrast, exactly as the reference does. */
-export const matInk = new MeshStandardMaterial({
-  color: new Color(0x2c3444),
-  roughness: 0.6,
-  metalness: 0,
-})
-
-/** Faceted glass for tower curtain walls. Non-transparent — a real transmissive
- *  material costs a second render pass for no visible gain at this scale. */
-export const matGlass = new MeshStandardMaterial({
-  color: new Color(0xcfdcea),
-  roughness: 0.28,
-  metalness: 0.1,
-})
-
-/* -------------------------------------------------------------------------- */
-/*  Ground                                                                     */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Pale ground that receives shadows and fades into the sky at the horizon.
- *
- * A plain MeshStandardMaterial would show a hard edge where the plane ends.
- * This one is a standard material with an injected radial fade, so shadows and
- * lighting still work while the boundary dissolves.
- */
-export function makeGroundMaterial(size: number): MeshStandardMaterial {
-  const mat = new MeshStandardMaterial({
-    color: new Color(PALETTE.ground),
-    roughness: 0.97,
-    metalness: 0,
-  })
-
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uFadeSize = new Uniform(size * 0.5)
-
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vGroundXy;')
-      .replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvGroundXy = position.xy;',
-      )
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec2 vGroundXy;\nuniform float uFadeSize;',
-      )
-      // Fade the *output* rather than the albedo, so shadows fade out with it.
-      .replace(
-        '#include <dithering_fragment>',
-        `#include <dithering_fragment>
-         float gEdge = 1.0 - smoothstep(0.42, 0.98, length(vGroundXy) / uFadeSize);
-         gl_FragColor.rgb = mix(vec3(${((PALETTE.skyFar >> 16) & 255) / 255}, ${
-           ((PALETTE.skyFar >> 8) & 255) / 255
-         }, ${(PALETTE.skyFar & 255) / 255}), gl_FragColor.rgb, gEdge);`,
-      )
-  }
-
-  return mat
 }
 
 /* -------------------------------------------------------------------------- */
@@ -174,18 +59,19 @@ export function makeGroundMaterial(size: number): MeshStandardMaterial {
  * A tube that is invisible until its district is reached, then fills from the
  * core outward carrying travelling pulses.
  *
- * Values deliberately exceed 1.0 so the bloom pass — whose threshold sits above
- * the brightest model white — picks up the conduit and nothing else.
+ * Blended normally, not additively: the ground is bright, and adding light to a
+ * bright surface clips to white and disappears. A saturated core with a white
+ * pulse reads on grass, asphalt and water alike.
  */
 export function makeConduitMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
     side: DoubleSide,
     uniforms: {
       uTime,
       uSpeed,
+      uGlow,
       /** 0 = dark, 1 = fully wired. */
       uFill: new Uniform(0),
       uPulses: new Uniform(2.5),
@@ -207,6 +93,7 @@ export function makeConduitMaterial(): ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uSpeed;
+      uniform float uGlow;
       uniform float uFill;
       uniform float uPulses;
       uniform float uGain;
@@ -230,12 +117,12 @@ export function makeConduitMaterial(): ShaderMaterial {
         // Bright down the tube's spine, softer at the silhouette.
         float spine = 1.0 - smoothstep(0.0, 0.6, abs(vUv.y - 0.5) * 2.0);
 
-        float v = filled * (0.34 * spine + 0.20 * vFresnel);
-        v += filled * pulse * 1.5 * uGain;
-
-        // Carries the district's accent so each route is identifiable, but
-        // heavily desaturated — it has to read as light, not as a coloured pipe.
-        gl_FragColor = vec4(uTint * v * 1.25, clamp(v * 1.4, 0.0, 1.0));
+        float body = filled * (0.55 * spine + 0.45 * vFresnel);
+        float hot = filled * pulse * uGain;
+        vec3 c = mix(uTint, vec3(1.0), clamp(hot * 0.9 + 0.25 * spine, 0.0, 1.0)) * (1.0 + hot) * (1.0 + 1.3 * uGlow);
+        gl_FragColor = vec4(c, clamp(body * 0.9 + hot, 0.0, 1.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   })
@@ -287,7 +174,9 @@ export function makeDotMaterial(): ShaderMaterial {
       varying float vGlow;
       void main() {
         if (vGlow < 0.01) discard;
-        gl_FragColor = vec4(uColor * vGlow * 1.4, vGlow * 0.85);
+        gl_FragColor = vec4(uColor * (0.8 + vGlow), vGlow * 0.5);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   })
@@ -297,43 +186,87 @@ export function makeDotMaterial(): ShaderMaterial {
 /*  Atmosphere                                                                 */
 /* -------------------------------------------------------------------------- */
 
+/** Horizon haze and fog at dusk. */
+export const DUSK_HAZE = 0xb79aa6
+
+/** Where the sun is. Shared by the key light and the disc in the sky. */
+export const SUN = new Vector3(-300, 640, 250)
+
 /**
- * Full-screen gradient behind everything, so the sky is a soft vertical wash
- * rather than a flat fill. Drawn as a fixed screen-space quad.
+ * Tropical sky: haze at the horizon matching the fog, blue overhead, drifting
+ * cumulus and a soft glow round the sun. Drawn on a sphere centred on the camera.
+ *
+ * @param clouds Off when this is rendered once as the reflection environment.
  */
-export function makeSkyMaterial(): ShaderMaterial {
+export function makeSkyMaterial(clouds = true): ShaderMaterial {
   return new ShaderMaterial({
+    side: BackSide,
     depthTest: false,
     depthWrite: false,
+    defines: clouds ? { CLOUDS: '' } : {},
     uniforms: {
-      uTop: new Uniform(new Color(PALETTE.skyFar)),
-      uBottom: new Uniform(new Color(PALETTE.sky)),
+      uTime,
+      // The reflection environment is baked once, by day.
+      uDusk: clouds ? uDusk : new Uniform(0),
+      uHaze: new Uniform(new Color(PALETTE.skyFar)),
+      uZenith: new Uniform(new Color(0x7fb0dc)),
+      uHazeDusk: new Uniform(new Color(DUSK_HAZE)),
+      uZenithDusk: new Uniform(new Color(0x3d5496)),
+      uSun: new Uniform(SUN.clone().normalize()),
     },
     vertexShader: /* glsl */ `
-      varying vec2 vUv;
+      varying vec3 vDir;
       void main() {
-        vUv = uv;
-        // Already in clip space: this quad ignores the camera entirely.
-        gl_Position = vec4(position.xy * 2.0, 0.999, 1.0);
+        vDir = position;
+        // Rotation only: the sky never gets closer.
+        gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+        // Mid-depth, so the mirror's tilted near plane cannot clip the horizon.
+        gl_Position.z = 0.0;
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 uTop;
-      uniform vec3 uBottom;
-      varying vec2 vUv;
+      uniform float uTime;
+      uniform float uDusk;
+      uniform vec3 uHaze;
+      uniform vec3 uZenith;
+      uniform vec3 uHazeDusk;
+      uniform vec3 uZenithDusk;
+      uniform vec3 uSun;
+      varying vec3 vDir;
+
+      float hash(vec2 p) {
+        vec3 q = fract(vec3(p.xyx) * 0.1031);
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+                   mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+      }
+
       void main() {
-        gl_FragColor = vec4(mix(uTop, uBottom, smoothstep(0.0, 0.85, vUv.y)), 1.0);
+        vec3 d = normalize(vDir);
+        float h = max(d.y, 0.0);
+        vec3 c = mix(mix(uHaze, uHazeDusk, uDusk), mix(uZenith, uZenithDusk, uDusk), smoothstep(0.02, 0.55, h));
+        // The western sky, where the sun has gone down.
+        float west = max(0.0, dot(normalize(d.xz + 1e-5), normalize(uSun.xz)));
+        c += vec3(1.0, 0.42, 0.14) * pow(west, 3.0) * exp(-h * 6.0) * uDusk * 0.7;
+        #ifdef CLOUDS
+          if (h > 0.015) {
+            vec2 p = d.xz / (h + 0.12) * 1.5 + uTime * 0.004;
+            float n = noise(p) * 0.5 + noise(p * 2.1) * 0.27 + noise(p * 4.3) * 0.15 + noise(p * 9.0) * 0.08;
+            float cover = smoothstep(0.50, 0.74, n) * smoothstep(0.015, 0.16, h);
+            c = mix(c, mix(vec3(0.72, 0.77, 0.83), vec3(1.0), smoothstep(0.56, 0.82, n)) * mix(vec3(1.0), vec3(0.95, 0.60, 0.50), uDusk), cover * 0.85);
+          }
+        #endif
+        float s = max(dot(d, uSun), 0.0);
+        c += vec3(1.0, 0.90, 0.72) * (pow(s, 12.0) * 0.16 + pow(s, 900.0) * 3.0) * (1.0 - uDusk);
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   })
 }
-
-export const SHARED_MATERIALS = [
-  matShell,
-  matShellLight,
-  matShellMid,
-  matShellDark,
-  matPlate,
-  matInk,
-  matGlass,
-]

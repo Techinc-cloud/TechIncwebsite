@@ -24,7 +24,7 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
 <section class="journey" data-journey data-stage="origin" data-stage-index="0">
   <!-- Canvas is prepended here by lib/three/journey.ts. -->
 
-  <!-- Static fallback: a soft horizon wash, so the copy always has a stage. -->
+  <!-- Still of the opening frame: first paint, and the no-WebGL fallback. -->
   <div class="journey__sky" aria-hidden="true"></div>
 
   <!-- Scrim behind the hero copy. The camera aims above the model so the city
@@ -174,7 +174,7 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
     z-index: 0;
     pointer-events: none;
     opacity: 0;
-    transition: opacity 1.4s var(--ease-out);
+    transition: opacity 0.7s var(--ease-out);
   }
 
   .journey[data-journey-state='running'] :global(.journey__canvas) {
@@ -186,40 +186,30 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
     opacity: 0;
   }
 
+  /* A still of the opening frame, painted with the page so the city is there
+     before any script runs. The live scene fades in over it, and it stays for
+     visitors whose device never starts one.
+
+     The camera's vertical field of view is fixed, so a still scaled to the
+     viewport height lines up with the live frame at any width it covers. */
   .journey__sky {
     position: fixed;
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    transition: opacity 1.4s var(--ease-out);
-    background:
-      radial-gradient(ellipse 70% 45% at 50% 88%, rgb(255 255 255 / 0.85), transparent 70%),
-      radial-gradient(ellipse 90% 60% at 20% 20%, rgb(255 255 255 / 0.5), transparent 70%);
+    background: var(--sky-100) url('/posters/hero.webp') center / cover no-repeat;
   }
 
-  /* Poster fallback.
-
-     Any state where the live scene is not running shows a pre-rendered frame of
-     the same city instead of an empty gradient: no WebGL, a software renderer,
-     reduced motion, data-saver, a device the watchdog gave up on, a lost
-     context. The selector lists the states explicitly rather than negating
-     `running`, so the image is only requested by visitors who need it. */
-  .journey:is(
-      [data-journey-state='static'],
-      [data-journey-state='unsupported'],
-      [data-journey-state='failed'],
-      [data-journey-state='degraded'],
-      [data-journey-state='lost']
-    )
+  @media (max-aspect-ratio: 3/4) {
     .journey__sky {
-    background:
-      linear-gradient(180deg, rgb(238 244 251 / 0.9) 0%, rgb(238 244 251 / 0.2) 38%, transparent 62%),
-      url('/posters/hero.webp') center bottom / cover no-repeat;
+      background-image: url('/posters/hero-portrait.webp');
+    }
   }
 
-  /* Once WebGL is up the wash is redundant. */
+  /* Dropped once the canvas has finished fading in over it. */
   .journey[data-journey-state='running'] .journey__sky {
-    opacity: 0.35;
+    visibility: hidden;
+    transition: visibility 0s 0.8s;
   }
 
   /* Only covers the top of the first screen, and only while the hero is on
@@ -230,12 +220,20 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
     height: 100svh;
     z-index: 1;
     pointer-events: none;
-    background: linear-gradient(
+    /* The ellipse sits behind the hero column alone, so the city stays clear to
+       either side of it. */
+    background: radial-gradient(
+        ellipse var(--glow, 30%) 34% at 50% 62%,
+        rgb(234 241 248 / 0.9) 0%,
+        rgb(234 241 248 / 0.72) 55%,
+        transparent 100%
+      ),
+      linear-gradient(
       180deg,
       var(--sky-100) 0%,
-      rgb(234 241 248 / 0.92) 34%,
-      rgb(234 241 248 / 0.55) 56%,
-      transparent 78%
+      rgb(234 241 248 / 0.94) 36%,
+      rgb(234 241 248 / 0.8) 58%,
+      transparent 84%
     );
   }
 
@@ -301,17 +299,21 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
     margin-top: var(--s-4);
   }
 
+  .hero__actions .btn--line {
+    background: rgb(255 255 255 / 0.8);
+  }
+
   .hero__counter {
     margin-top: var(--s-3);
     font-size: var(--t-mono);
-    color: var(--ink-faint);
+    color: var(--ink-2);
     letter-spacing: 0.1em;
     text-transform: uppercase;
   }
 
   .scroll-hint {
-    margin-top: var(--s-10);
-    color: var(--ink-faint);
+    margin-top: var(--s-6);
+    color: var(--ink-2);
     text-transform: uppercase;
     letter-spacing: 0.14em;
   }
@@ -329,7 +331,7 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
     color: var(--ink-dim);
     text-transform: uppercase;
     letter-spacing: 0.14em;
-    background: rgb(255 255 255 / 0.66);
+    background: rgb(255 255 255 / 0.86);
     backdrop-filter: blur(8px);
     border: 1px solid var(--hair);
     border-radius: 999px;
@@ -390,6 +392,14 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
     pointer-events: none;
     opacity: 0;
     transition: opacity var(--dur) var(--ease-out);
+    /* A frosted card: the city behind it is full of colour and detail. */
+    padding: var(--s-5) var(--s-6);
+    background: rgb(250 252 254 / 0.84);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    border: 1px solid rgb(255 255 255 / 0.7);
+    border-radius: 1.25rem;
+    box-shadow: 0 20px 50px -24px rgb(11 13 24 / 0.35);
   }
 
   .steps.is-live {
@@ -589,6 +599,9 @@ import { JOURNEY, COMPANY, STATS } from '@/lib/data/company'
   @media (max-width: 780px) {
     .steps {
       display: none;
+    }
+    .journey__scrim {
+      --glow: 75%;
     }
     .journey__screen {
       min-height: 82svh;

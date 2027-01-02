@@ -11,62 +11,55 @@
  *     at any point without the page losing meaning.
  *   · It never runs a second loop. The frame callback lives on GSAP's ticker —
  *     the same ticker driving Lenis — so scroll and render advance together.
- *   · It watches its own frame rate and degrades itself: shadows first, then
- *     resolution, then it removes the canvas entirely rather than presenting a
- *     slideshow.
+ *   · It watches its own frame rate and steps itself down: reflections first, then
+ *     volumetric light, resolution, foliage and movement, and finally it leaves
+ *     the still picture rather than presenting a slideshow.
  *
- * The lighting is the part worth reading. A white model on a pale field needs a
- * strong key, a bright sky-to-ground hemisphere fill, and real soft shadows —
- * the shadows are doing most of the work of describing form, because the value
- * range across the surfaces themselves is deliberately tiny.
+ * Lighting is one warm tropical sun with baked-once soft shadows, plus image-based
+ * light from the same sky the visitor sees, so glass, water and shade agree. The
+ * light turns from day to dusk as the scroll connects the city.
  */
 
 import {
-  ACESFilmicToneMapping,
-  AmbientLight,
+  CustomToneMapping,
   Clock,
   Color,
   DirectionalLight,
   Fog,
   Group,
-  HalfFloatType,
   HemisphereLight,
+  Material,
   Mesh,
+  Object3D,
+  PMREMGenerator,
   PCFSoftShadowMap,
   PerspectiveCamera,
-  PlaneGeometry,
+  SphereGeometry,
   SRGBColorSpace,
+  ShaderMaterial,
   Scene,
   Vector2,
   Vector3,
   WebGLRenderer,
-  WebGLRenderTarget,
 } from 'three'
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 
 import { gsap } from '../scroll'
 import { qualityTier, type QualityTier } from '../performance'
 import { track } from '../analytics'
-import { GradeShader } from './grade'
+import { buildGlow } from './glow'
+import { buildGrass, buildLeaves } from './foliage'
+import { installGrade } from './grade'
+import { installMist } from './mist'
+import { buildMirror } from './mirror'
+import { buildPost } from './post'
+import { loadTextures, uTex } from './textures'
 import { ScrollDriver } from './scrollDriver'
-import {
-  buildAscent,
-  buildCore,
-  buildDerelict,
-  buildDistrict,
-  buildGround,
-  buildOutpost,
-  buildPylons,
-  buildRoads,
-  buildScatter,
-  buildStreetFurniture,
-} from './city'
+import { CORE_ANCHOR, buildCity } from './city'
+import { ROUTES } from './ground'
 import { buildCrowd, buildFlock, buildRotors, buildTraffic } from './animated'
 import { buildAscentRamps, buildConduits } from './conduits'
-import { PALETTE, SHARED_MATERIALS, makeSkyMaterial, tickMaterials } from './materials'
+import { DUSK_HAZE, PALETTE, SUN, makeSkyMaterial, setDusk, tickMaterials, uGlow } from './materials'
+import { makeSurfaceMaterial } from './surfaces'
 import {
   CORE,
   DISTRICTS,
@@ -75,6 +68,8 @@ import {
   STAGE_COUNT,
   STAGE_KEYS,
   buildCameraCurves,
+  drainAt,
+  duskAt,
   fovAt,
   narrativeStage,
 } from './layout'
@@ -103,8 +98,8 @@ export interface Journey {
  * Fog range for the scroll flight, which always looks down at the model from
  * well above it. Nothing the camera cares about is closer than the near plane.
  */
-const FOG_NEAR = 540
-const FOG_FAR = 2100
+const FOG_NEAR = 620
+const FOG_FAR = 2300
 
 /**
  * Fog and framing for explore mode. See takeControl.
@@ -136,14 +131,32 @@ interface Capability {
   tier: QualityTier
   shadows: boolean
   shadowSize: number
-  /** Render through the EffectComposer (tone map + grade passes), or straight to the canvas. */
-  composer: boolean
+  /** HDR post chain (bloom, volumetric light), or straight to the canvas. */
+  post: boolean
+  /** Volumetric light through the haze. */
+  rays: boolean
+  /** Planar reflections: a second, half-size render of the city. */
+  mirror: boolean
+  /** Pixels per scanned texture layer; 0 keeps the procedural surfaces. */
+  scans: number
   dots: boolean
+  /** Per-pixel bumps on tiles, sheet roofing, foliage and water. */
+  relief: boolean
+  /** Leaves cut out of a texture, rather than solid canopies. */
+  leaves: boolean
+  /** Tufts of grass round a walking visitor. */
+  grass: number
+  /** Parallax depth on the scans, and shadows that soften with distance. */
+  rich: boolean
+  /** Share of palms and trees drawn, 0-1. */
+  flora: number
   scatter: boolean
   crowd: boolean
   traffic: boolean
   flock: boolean
   maxDpr: number
+  /** Ceiling on pixels drawn, so a 4K monitor costs what a laptop does. */
+  maxPixels: number
   /** Multiplier on the pixel ratio, so lite devices can render below 1:1. */
   renderScale: number
   msaa: number
@@ -157,8 +170,8 @@ interface Capability {
  * Per-tier scene and render budget.
  *
  * The scene is the same on every tier; what changes is what is switched on. The
- * lite tier keeps the six districts, the core, the roads and the lit conduits —
- * everything the story is told with — and drops everything that is atmosphere.
+ * lite tier keeps the six districts, the core, the roads and the lit conduits,
+ * everything the story is told with, and drops the countryside around them.
  */
 function detect(): Capability {
   const off: Capability = {
@@ -166,13 +179,22 @@ function detect(): Capability {
     tier: 'static',
     shadows: false,
     shadowSize: 0,
-    composer: false,
+    post: false,
+    rays: false,
+    mirror: false,
+    scans: 0,
     dots: false,
+    relief: false,
+    leaves: false,
+    grass: 0,
+    rich: false,
+    flora: 0.35,
     scatter: false,
     crowd: false,
     traffic: false,
     flock: false,
     maxDpr: 1,
+    maxPixels: 1.6e6,
     renderScale: 1,
     msaa: 0,
     antialias: false,
@@ -182,17 +204,6 @@ function detect(): Capability {
   try {
     const tier = qualityTier()
     if (tier === 'static') return off
-
-    const gl = document.createElement('canvas').getContext('webgl2')
-    if (!gl) return off
-
-    // A software rasteriser genuinely cannot hold a 3D scene at a usable frame
-    // rate at any setting, so those go straight to the poster. Real low-end GPUs
-    // are a different matter and get the lite tier.
-    const info = gl.getExtension('WEBGL_debug_renderer_info')
-    const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL) ?? '') : ''
-    gl.getExtension('WEBGL_lose_context')?.loseContext()
-    if (/swiftshader|llvmpipe|software|basic render/i.test(name)) return off
 
     if (tier === 'lite') {
       return {
@@ -216,6 +227,13 @@ function detect(): Capability {
         // Rendered once and then frozen (see the end of startJourney), so the
         // map costs one pass in total — a small one is plenty.
         shadowSize: 1024,
+        // Instanced, so the wider landscape costs these devices little.
+        scatter: true,
+        relief: true,
+        scans: 256,
+        leaves: true,
+        grass: 2500,
+        flora: 0.55,
         crowd: true,
         maxDpr: coarse ? 1.5 : 1.25,
         antialias: true,
@@ -228,8 +246,17 @@ function detect(): Capability {
       tier,
       shadows: true,
       shadowSize: matchMedia('(pointer: coarse)').matches ? 2048 : 4096,
-      composer: true,
+      post: true,
+      rays: true,
+      mirror: true,
+      scans: 512,
+      maxPixels: 3.2e6,
       dots: true,
+      relief: true,
+      leaves: true,
+      grass: 14000,
+      rich: true,
+      flora: 1,
       scatter: true,
       crowd: true,
       traffic: true,
@@ -240,6 +267,28 @@ function detect(): Capability {
   } catch {
     return off
   }
+}
+
+/**
+ * A software rasteriser genuinely cannot hold a 3D scene at a usable frame rate
+ * at any setting, so those keep the poster. Real low-end GPUs are a different
+ * matter and get the lite tier.
+ */
+function isSoftware(gl: WebGL2RenderingContext): boolean {
+  return /swiftshader|llvmpipe|software|basic render/i.test(gpuName(gl))
+}
+
+function gpuName(gl: WebGL2RenderingContext): string {
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL) ?? '') : ''
+}
+
+/**
+ * Integrated and older graphics in an otherwise capable computer. The core count
+ * says "full"; the GPU would spend its first seconds stuttering to prove it is not.
+ */
+function isModest(gl: WebGL2RenderingContext): boolean {
+  return /intel(?!.*\barc\b)|radeon\(tm\) (graphics|vega)|geforce (gt|mx|9|8|7)|mali|adreno|powervr/i.test(gpuName(gl))
 }
 
 /* -------------------------------------------------------------------------- */
@@ -274,8 +323,9 @@ export function startJourney(mount: HTMLElement): Journey | null {
 
   let renderer: WebGLRenderer
   try {
-    renderer = new WebGLRenderer({
-      canvas,
+    // One context, both inspected and rendered with: creating one is slow enough
+    // that a throwaway just for detection shows up in the load time.
+    const context = canvas.getContext('webgl2', {
       // The full tier gets MSAA on the composer's render target; the lighter
       // tiers render straight to the canvas and use the native one.
       antialias: cap.antialias,
@@ -288,6 +338,13 @@ export function startJourney(mount: HTMLElement): Journey | null {
       // the right judge of whether a device copes, not a blocklist.
       failIfMajorPerformanceCaveat: false,
     })
+    if (!context || isSoftware(context)) throw new Error('no usable WebGL2')
+    if (cap.tier === 'full' && isModest(context)) {
+      // Keeps the evening, the bloom, the scans and the grade; drops the two
+      // effects that redraw the city or march through it.
+      Object.assign(cap, { rays: false, mirror: false, scans: 256, maxPixels: 1.25e6, msaa: 2, shadowSize: 2048, flora: 0.5, rich: false, grass: 5000 })
+    }
+    renderer = new WebGLRenderer({ canvas, context })
   } catch {
     canvas.remove()
     mount.setAttribute('data-journey-state', 'unsupported')
@@ -305,13 +362,10 @@ export function startJourney(mount: HTMLElement): Journey | null {
   measure()
 
   let dpr = Math.min(devicePixelRatio || 1, cap.maxDpr) * cap.renderScale
-  renderer.setPixelRatio(dpr)
-  renderer.setSize(size.x, size.y, false)
   renderer.outputColorSpace = SRGBColorSpace
-  // ACES keeps the near-white roof planes from clipping to a single flat value,
-  // which a linear or Reinhard curve does immediately on this palette.
-  renderer.toneMapping = ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.06
+  // The colour grade; see grade.ts.
+  renderer.toneMapping = CustomToneMapping
+  renderer.toneMappingExposure = 1.0
   renderer.shadowMap.enabled = cap.shadows
   renderer.shadowMap.type = PCFSoftShadowMap
   renderer.setClearColor(PALETTE.sky, 1)
@@ -320,26 +374,21 @@ export function startJourney(mount: HTMLElement): Journey | null {
 
   const scene = new Scene()
   scene.background = new Color(PALETTE.sky)
-  // Linear fog, and the near plane has to sit *past* the far side of the world.
-  // The establishing shot views the whole 400-unit-wide site from 435 units out,
-  // so anything nearer than about 400 would haze the subject itself rather than
-  // only the horizon. Exponential fog is wrong here for the same reason: it eats
-  // the near ground before it touches the distance.
+  // Linear, starting past the districts, so haze softens the horizon and not the
+  // subject.
   scene.fog = new Fog(PALETTE.skyFar, FOG_NEAR, FOG_FAR)
 
-  const camera = new PerspectiveCamera(38, size.x / Math.max(1, size.y), 1, 2400)
+  const camera = new PerspectiveCamera(38, size.x / Math.max(1, size.y), 4, 2600)
   camera.position.set(...KEYFRAMES[0]!.pos)
+  camera.lookAt(...KEYFRAMES[0]!.look)
 
   /* ---- Lighting ---- */
 
-  // Sky-to-ground fill. An over-bright hemisphere flattens a white-on-white
-  // palette completely, but too little leaves shadow interiors muddy — and with
-  // tinted district aprons underneath, a muddy shadow reads as a stain rather
-  // than as shade. This sits where form still reads and shadows stay clean.
-  scene.add(new HemisphereLight(0xf6faff, 0xccdcec, 0.78))
-  scene.add(new AmbientLight(0xffffff, 0.26))
+  // Sky above, sunlit grass below. Colours and strengths are set by `light()`.
+  const ambient = new HemisphereLight(0xdcebfa, 0x8a8a5c, 0.55)
+  scene.add(ambient)
 
-  const key = new DirectionalLight(0xffffff, 2.35)
+  const key = new DirectionalLight(0xffeed2, 3.1)
   // A single fixed sun, high. At 42 degrees the shadows were longer than the
   // buildings and swept across neighbouring plots as dark smears; near 60 they
   // read as contact shadows and the massing stays legible.
@@ -347,7 +396,7 @@ export function startJourney(mount: HTMLElement): Journey | null {
   // Fixed rather than moving because the whole inhabited world fits one shadow
   // frustum, and moving a shadow-casting light forces a full re-render of every
   // casting mesh into the map.
-  key.position.set(-300, 640, 250)
+  key.position.copy(SUN)
   key.castShadow = cap.shadows
   if (cap.shadows) {
     key.shadow.mapSize.set(cap.shadowSize, cap.shadowSize)
@@ -360,7 +409,7 @@ export function startJourney(mount: HTMLElement): Journey | null {
     key.shadow.camera.right = s
     key.shadow.camera.top = s
     key.shadow.camera.bottom = -s
-    key.shadow.camera.near = 1
+    key.shadow.camera.near = 4
     key.shadow.camera.far = 1600
     // Normal bias rather than constant bias: it scales with surface angle, which
     // removes peter-panning on the many near-vertical facades here.
@@ -371,64 +420,50 @@ export function startJourney(mount: HTMLElement): Journey | null {
   scene.add(key)
   scene.add(key.target)
 
-  // Cool bounce from the opposite side, so shadowed faces keep their form
-  // instead of going to a single dead value.
-  const fill = new DirectionalLight(0xd6e6f8, 0.5)
-  fill.position.set(320, 150, -260)
-  scene.add(fill)
+  /* ---- Sky, and the reflections it casts ---- */
 
-  /* ---- Sky gradient ---- */
-
-  // A clip-space quad behind everything, so the sky is a soft wash rather than a
-  // flat fill. Rendered first and never depth-tested.
   const skyMat = makeSkyMaterial()
-  const skyQuad = new Mesh(new PlaneGeometry(1, 1), skyMat)
-  skyQuad.frustumCulled = false
-  skyQuad.renderOrder = -100
-  scene.add(skyQuad)
+  const sky = new Mesh(new SphereGeometry(1000, 32, 16), skyMat)
+  sky.frustumCulled = false
+  sky.renderOrder = -100
+  scene.add(sky)
+
+  // The same sky, prefiltered once, lights every surface from all round.
+  const pmrem = new PMREMGenerator(renderer)
+  const envScene = new Scene()
+  const envMat = makeSkyMaterial(false)
+  envScene.add(new Mesh(sky.geometry, envMat))
+  const env = pmrem.fromScene(envScene, 0, 1, 2000)
+  envMat.dispose()
+  pmrem.dispose()
+  scene.environment = env.texture
+  scene.environmentIntensity = 0.5
 
   /* ---- World ---- */
 
   const world = new Group()
   scene.add(world)
 
-  const ground = buildGround()
-  world.add(ground.mesh)
+  // Both edit shader chunks, so they come before anything compiles.
+  installGrade()
+  installMist()
 
-  // Every road on the map: the core out to each department, then each department
-  // out to the outpost it serves. The outer legs are what stop the outposts
-  // reading as unrelated islands parked near the model.
-  const ROUTES = [
-    ...DISTRICTS.map((d) => ({ from: CORE.at, to: d.at })),
-    ...OUTPOSTS.map((o) => ({ from: DISTRICTS[o.servedBy]!.at, to: o.at })),
-  ]
-
-  const roads = buildRoads(ROUTES)
-  world.add(roads.mesh)
-
-  const core = buildCore()
-  world.add(core.group)
-
-  const districts = DISTRICTS.map(buildDistrict)
-  districts.forEach((d) => world.add(d.group))
-
-  const outposts = cap.scatter ? OUTPOSTS.map(buildOutpost) : []
-  outposts.forEach((o) => world.add(o.group))
-
-  const pylons = cap.scatter ? buildPylons() : null
-  if (pylons) world.add(pylons.group)
-
-  const streetFurniture = cap.scatter ? buildStreetFurniture(ROUTES) : null
-  if (streetFurniture) world.add(streetFurniture.group)
-
-  const derelict = buildDerelict()
-  world.add(derelict.group)
+  const surface = makeSurfaceMaterial(cap.relief, cap.mirror, cap.rich)
+  const smooth = cap.antialias || cap.msaa > 0
+  const leaves = cap.leaves ? buildLeaves(smooth, cap.rich) : undefined
+  const city = buildCity(surface, {
+    hinterland: cap.scatter,
+    flora: cap.flora,
+    shadows: cap.shadows,
+    leaves,
+  })
+  world.add(city.group)
 
   const conduits = buildConduits(
-    core.anchor,
-    DISTRICTS.map((d, i) => ({
+    CORE_ANCHOR,
+    DISTRICTS.map((d) => ({
       key: d.key,
-      anchor: districts[i]!.anchor,
+      anchor: d.at.clone().setY(d.anchorHeight),
       accent: d.accent,
     })),
     cap.dots,
@@ -436,20 +471,17 @@ export function startJourney(mount: HTMLElement): Journey | null {
   )
   world.add(conduits.group)
 
-  const ascent = buildAscent()
-  world.add(ascent.group)
-  const ramps = buildAscentRamps(ascent.anchors, cap.dots ? 70 : 30)
+  const ramps = buildAscentRamps(city.ascent, cap.dots ? 70 : 30)
   world.add(ramps.group)
 
-  const scatter = cap.scatter ? buildScatter(DISTRICTS) : null
-  if (scatter) world.add(scatter.group)
+  const glow = city.lamps.length ? buildGlow(city.lamps) : null
+  if (glow) world.add(glow.mesh)
 
   /* ---- Animated layers ---- */
   //
-  // A still model reads as a diagram. These three systems are what make it read
-  // as a working site, and together they cost three draw calls and (apart from
-  // the handful of rotors) no per-frame CPU work — the motion is computed in the
-  // vertex shaders from one shared clock.
+  // Movement is what makes it a working place. The motion is computed in vertex
+  // shaders from one shared clock, so apart from the few rotors it costs the CPU
+  // nothing per frame.
   const crowd = cap.crowd
     ? buildCrowd([
         ...DISTRICTS.map((d) => ({
@@ -472,11 +504,10 @@ export function startJourney(mount: HTMLElement): Journey | null {
     : null
   if (crowd) world.add(crowd.group)
 
-  // Traffic runs the same graph as the roads, so vans reach the outposts too.
-  const traffic = cap.traffic ? buildTraffic(ROUTES, 2) : null
+  const traffic = cap.traffic ? buildTraffic(ROUTES) : null
   if (traffic) world.add(traffic.group)
 
-  const rotors = scatter && cap.scatter ? buildRotors(scatter.hubs) : null
+  const rotors = city.hubs.length ? buildRotors(city.hubs) : null
   if (rotors) world.add(rotors.group)
 
   // Birds. Almost invisible from the scroll camera's altitude and entirely for
@@ -505,34 +536,56 @@ export function startJourney(mount: HTMLElement): Journey | null {
     : null
   if (flock) world.add(flock.group)
 
-  /* ---- Post chain ---- */
+  /* ---- Light effects ---- */
 
-  // Only the full tier pays for it. Tone mapping and sRGB conversion happen in
-  // the renderer itself when drawing to the canvas, so skipping the chain costs
-  // the grain, vignette and fade-in grade, and saves a half-float render target
-  // plus two full-screen passes per frame — the difference between running and
-  // not running on a tile-based mobile GPU.
-  let composer: EffectComposer | null = null
-  let target: WebGLRenderTarget | null = null
-  let grade: ShaderPass | null = null
+  // Only the full tier pays for the post chain. The colour grade is not part of
+  // it: that is the tone-mapping curve itself, so every tier gets the same one.
+  const post = cap.post
+    ? buildPost(renderer, scene, camera, key, { samples: cap.msaa, rays: cap.rays })
+    : null
+  /** Lies at or below the water, so never reflected. */
+  const unreflected: Object3D[] = [city.ground, conduits.group, ...(glow ? [glow.mesh] : [])]
+  const mirror = cap.mirror ? buildMirror(renderer, scene, camera, unreflected, cap.msaa) : null
+  let grass: Awaited<ReturnType<typeof buildGrass>> | null = null
+  /** Set when the watchdog takes the grass away. */
+  let mown = false
 
-  if (cap.composer) {
-    target = new WebGLRenderTarget(
-      Math.max(1, Math.floor(size.x * dpr)),
-      Math.max(1, Math.floor(size.y * dpr)),
-      { type: HalfFloatType, samples: cap.msaa },
-    )
-    composer = new EffectComposer(renderer, target)
-    composer.addPass(new RenderPass(scene, camera))
-    composer.addPass(new OutputPass())
-    grade = new ShaderPass(GradeShader)
-    grade.uniforms.uResolution!.value = new Vector2(size.x, size.y)
-    composer.addPass(grade)
-    composer.setSize(size.x, size.y)
+  /** The pixels actually drawn, kept under the tier's budget on any screen. */
+  const applySize = () => {
+    const ratio = Math.min(dpr, Math.sqrt(cap.maxPixels / Math.max(1, size.x * size.y)))
+    renderer.setPixelRatio(ratio)
+    renderer.setSize(size.x, size.y, false)
+    post?.setSize(canvas.width, canvas.height)
+    mirror?.setSize(canvas.width, canvas.height)
+  }
+  applySize()
+
+  const sunDay = new Color(0xffeed2)
+  const sunDusk = new Color(0xffc49a)
+  const skyDay = new Color(0xdcebfa)
+  const skyDusk = new Color(0x86a0e6)
+  const hazeDay = new Color(PALETTE.skyFar)
+  const hazeDusk = new Color(DUSK_HAZE)
+  let dusk = 0
+  /** Move the whole scene's light between day and dusk. The sun's position stays
+   *  put, because the shadows are baked. */
+  const light = (to: number) => {
+    dusk = to
+    setDusk(dusk)
+    key.color.lerpColors(sunDay, sunDusk, dusk)
+    key.intensity = 3.1 - 2.25 * dusk
+    ambient.color.lerpColors(skyDay, skyDusk, dusk)
+    ambient.intensity = 0.55 + 0.05 * dusk
+    scene.environmentIntensity = 0.5 - 0.22 * dusk
+    ;(scene.fog as Fog).color.lerpColors(hazeDay, hazeDusk, dusk)
+    if (glow) glow.mesh.visible = uGlow.value > 0.01
   }
 
-  const render = (): void => {
-    if (composer) composer.render()
+  const render = (elapsed: number, drain: number): void => {
+    // Blades are smaller than a pixel from the air.
+    if (grass) grass.mesh.visible = !mown && camera.position.y < 45
+    mirror?.render()
+    if (post) post.render(elapsed, dusk, drain)
     else renderer.render(scene, camera)
   }
 
@@ -584,7 +637,6 @@ export function startJourney(mount: HTMLElement): Journey | null {
 
   const clock = new Clock()
   let lastStage = -1
-  let fade = 0
   let destroyed = false
 
   /**
@@ -598,7 +650,7 @@ export function startJourney(mount: HTMLElement): Journey | null {
   let watchdog = false
   // Shader compilation and shadow-map warmup always spike the first second;
   // degrading on that would be wrong.
-  const armTimer = setTimeout(() => (watchdog = true), 1500)
+  let armTimer = 0
 
   /** Smallest render scale the ladder will go to before giving up. */
   const MIN_DPR = 0.5
@@ -616,26 +668,32 @@ export function startJourney(mount: HTMLElement): Journey | null {
    */
   const ladder: (() => boolean)[] = [
     () => {
-      if (!renderer.shadowMap.enabled) return false
-      // Shadows are the most expensive thing in this scene: a second full pass
-      // over every casting mesh.
-      renderer.shadowMap.enabled = false
-      key.castShadow = false
-      SHARED_MATERIALS.forEach((m) => (m.needsUpdate = true))
+      if (!mirror?.enabled) return false
+      mirror.enabled = false
       return true
     },
     () => {
-      if (dpr <= MIN_DPR) return false
-      dpr = Math.max(MIN_DPR, dpr * 0.8)
-      renderer.setPixelRatio(dpr)
+      if (!post?.rays) return false
+      post.rays = false
+      return true
+    },
+    () => {
+      const now = renderer.getPixelRatio()
+      if (now <= 1) return false
+      dpr = Math.max(1, now * 0.75)
       resize()
+      return true
+    },
+    () => {
+      if (!cap.scatter) return false
+      // Foliage is most of the triangles; thinning it leaves the city intact.
+      city.setFlora(cap.flora * 0.4)
+      mown = true
       return true
     },
     () => {
       const layers = [crowd, traffic, flock, rotors].filter(Boolean)
       if (!layers.length) return false
-      // The animated layers are atmosphere. Hiding the groups removes their draw
-      // calls and their per-vertex animation cost without touching the story.
       layers.forEach((l) => (l!.group.visible = false))
       return true
     },
@@ -645,9 +703,16 @@ export function startJourney(mount: HTMLElement): Journey | null {
       return true
     },
     () => {
+      if (!renderer.shadowMap.enabled) return false
+      // Late in the order: the map is drawn once and frozen, so dropping it only
+      // saves the lookups. Turning the light's shadow off recompiles everything.
+      renderer.shadowMap.enabled = false
+      key.castShadow = false
+      return true
+    },
+    () => {
       if (dpr <= MIN_DPR) return false
       dpr = MIN_DPR
-      renderer.setPixelRatio(dpr)
       resize()
       return true
     },
@@ -667,15 +732,21 @@ export function startJourney(mount: HTMLElement): Journey | null {
   }
 
   function checkPerf(dt: number): void {
-    if (!watchdog || destroyed) return
+    // Browsers throttle windows in the background, which says nothing about the device.
+    if (!watchdog || destroyed || !document.hasFocus()) return
     frameTimes.push(dt)
     if (frameTimes.length < 60) return
-    const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length
+    // The median, not the mean: one long stall (a GC pause, another tab) says
+    // nothing about whether this device can hold the scene.
+    const typical = frameTimes.sort((a, b) => a - b)[30]!
     frameTimes.length = 0
     // Judged against what was asked for: a 30fps-capped device is on target at
     // 33ms a frame, and should only be stepped down if it misses that badly.
-    const budget = frameInterval ? (frameInterval / 1000) * 1.6 : 1 / 26
-    if (avg > budget) degrade()
+    // The luxuries are held to a higher standard than the scene itself: they only
+    // stay while the picture is properly smooth.
+    const luxuries = mirror?.enabled || post?.rays
+    const budget = frameInterval ? (frameInterval / 1000) * 1.6 : luxuries ? 1 / 42 : 1 / 26
+    if (typical > budget) degrade()
   }
 
   function frame(): void {
@@ -726,17 +797,12 @@ export function startJourney(mount: HTMLElement): Journey | null {
       }
 
       tickMaterials(elapsed, 0, driver.current)
-      conduits.update(1) // everything lit while exploring: it is the finished city
-      core.update(elapsed)
+      conduits.update(1, false) // everything lit while exploring: it is the finished city
       ramps.update(1)
       rotors?.update(elapsed)
-      fade = Math.min(1, fade + dt * 0.9)
-      if (grade) {
-        grade.uniforms.uTime!.value = elapsed
-        grade.uniforms.uSpeed!.value = 0
-        grade.uniforms.uFade!.value = fade
-      }
-      render()
+      // Walking the city always happens in the evening, when it looks its best.
+      light(dusk + (0.72 - dusk) * Math.min(1, dt * 0.9))
+      render(elapsed, 0)
       checkPerf(dt)
       return
     }
@@ -791,7 +857,6 @@ export function startJourney(mount: HTMLElement): Journey | null {
     // --- Systems ---
     tickMaterials(elapsed, speed, progress)
     conduits.update(progress)
-    core.update(elapsed)
     // Crowd and traffic advance from the shared uTime in their vertex shaders;
     // only the rotors need a per-frame matrix.
     rotors?.update(elapsed)
@@ -815,14 +880,8 @@ export function startJourney(mount: HTMLElement): Journey | null {
       )
     }
 
-    fade = Math.min(1, fade + dt * 0.9)
-    if (grade) {
-      grade.uniforms.uTime!.value = elapsed
-      grade.uniforms.uSpeed!.value = speed
-      grade.uniforms.uFade!.value = fade
-    }
-
-    render()
+    light(duskAt(progress))
+    render(elapsed, drainAt(progress))
     checkPerf(dt)
   }
 
@@ -833,9 +892,7 @@ export function startJourney(mount: HTMLElement): Journey | null {
     measure()
     camera.aspect = size.x / Math.max(1, size.y)
     camera.updateProjectionMatrix()
-    renderer.setSize(size.x, size.y, false)
-    composer?.setSize(size.x, size.y)
-    grade?.uniforms.uResolution!.value.set(size.x, size.y)
+    applySize()
     driver.measure()
   }
 
@@ -848,8 +905,10 @@ export function startJourney(mount: HTMLElement): Journey | null {
   window.addEventListener('orientationchange', onResize)
 
   let inViewport = true
+  /** False until the shaders have compiled. */
+  let started = false
   const onVisibility = () => {
-    if (destroyed) return
+    if (destroyed || !started) return
     if (document.hidden || (!inViewport && !externalCamera)) {
       gsap.ticker.remove(frame)
     } else {
@@ -874,30 +933,113 @@ export function startJourney(mount: HTMLElement): Journey | null {
 
   /* ---- Go ---- */
 
-  // Compile everything up front. Without this the first frames of the flight
-  // stutter as each new material reaches the camera.
-  try {
-    renderer.compile(scene, camera)
-  } catch {
-    /* non-fatal */
+  /**
+   * Draw everything once, a piece at a time, while the still is showing.
+   *
+   * A compiled shader still costs the driver 10-100ms the first time it is drawn.
+   * In one frame that freezes the page for most of a second; with a yield after
+   * each, scrolling and clicks carry on.
+   */
+  /** Resolves once the GPU has caught up, without blocking the page for it. */
+  const breathe = async (): Promise<void> => {
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    // Bounded: a lost context never signals.
+    for (let i = 0; i < 200; i++) {
+      await new Promise((done) => setTimeout(done))
+      if (destroyed || !fence || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) break
+    }
+    gl.deleteSync(fence)
+  }
+  const warmUp = async (): Promise<void> => {
+    // Everything drawn by the same program goes together; it only has to be met once.
+    const sets = new Map<string, Mesh[]>()
+    scene.traverse((o) => {
+      if (!(o instanceof Mesh)) return
+      const mat = o.material as Material
+      const program = mat instanceof ShaderMaterial ? mat.fragmentShader : mat.uuid
+      const id = `${o.constructor.name} ${o.castShadow} ${program}`
+      sets.set(id, [...(sets.get(id) ?? []), o])
+    })
+    const meshes = [...sets.values()].flat()
+    const before = meshes.map((m) => [m.visible, m.frustumCulled] as const)
+    meshes.forEach((m) => {
+      m.visible = false
+      m.frustumCulled = false
+    })
+
+    for (const set of sets.values()) {
+      set.forEach((m) => (m.visible = true))
+      renderer.setRenderTarget(post?.target ?? null)
+      renderer.render(scene, camera)
+      renderer.setRenderTarget(null)
+      set.forEach((m) => (m.visible = false))
+      await breathe()
+      if (destroyed) return
+    }
+    meshes.forEach((m, i) => ([m.visible, m.frustumCulled] = before[i]!))
+
+    mirror?.render()
+    await breathe()
+    if (!destroyed) await post?.warm(breathe)
   }
 
-  gsap.ticker.add(frame)
-  mount.setAttribute('data-journey-tier', cap.tier)
-  mount.setAttribute('data-journey-state', 'running')
-
-  // The world is static and the sun is fixed, so the shadow map only needs
-  // rendering once. Freezing it after a couple of frames removes an entire
-  // scene traversal per frame — by far the largest single saving available here.
-  // The core's rotating rings keep their first-frame shadow, which is not
-  // noticeable at any point on the flight path.
-  if (cap.shadows) {
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        renderer.shadowMap.autoUpdate = false
-      }),
-    )
+  // Compile off the main thread where the driver allows it, and only then show the
+  // canvas. The page stays responsive and the first frames do not stutter.
+  let freeTextures: (() => void) | null = null
+  /** Scans come last, once the city is moving, and fade in over the procedural
+   *  surfaces. Skipped on slow connections, where they are not worth the data. */
+  const addScans = async () => {
+    const link = (navigator as { connection?: { effectiveType?: string } }).connection
+    if (!cap.scans || link?.effectiveType === '3g') return
+    const anisotropy = Math.min(cap.tier === 'full' ? 8 : 2, renderer.capabilities.getMaxAnisotropy())
+    try {
+      freeTextures = await loadTextures(renderer, cap.scans, cap.rich, anisotropy, breathe, () => destroyed)
+      if (!destroyed) gsap.to(uTex, { value: 1, duration: 1.2, ease: 'power1.inOut' })
+    } catch (err) {
+      console.warn('[journey] textures unavailable, keeping procedural surfaces', err)
+    }
   }
+
+  /** Only ever seen on foot, so it is made last and never delays the page. */
+  const addGrass = async () => {
+    if (!cap.grass || !leaves || destroyed) return
+    const made = await buildGrass(leaves.sheet, smooth, cap.rich, cap.grass, breathe)
+    if (destroyed) return made.dispose()
+    made.mesh.visible = false
+    scene.add(made.mesh)
+    unreflected.push(made.mesh)
+    grass = made
+  }
+
+  const begin = () => {
+    if (destroyed) return
+    started = true
+    armTimer = window.setTimeout(() => (watchdog = true), 1500)
+    onVisibility()
+    mount.setAttribute('data-journey-tier', cap.tier)
+    mount.setAttribute('data-journey-state', 'running')
+    void addScans().then(addGrass)
+
+    // The world is static and the sun is fixed, so the shadow map only needs
+    // rendering once. Freezing it removes a full scene traversal per frame.
+    if (cap.shadows) {
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          renderer.shadowMap.autoUpdate = false
+        }),
+      )
+    }
+  }
+  //
+  // Shaders are specialised for the target they draw into, so compile against the
+  // post chain's buffer. Left on the canvas, this builds a set nobody uses and the
+  // real one compiles synchronously in the first frame, freezing the page.
+  renderer.setRenderTarget(post?.target ?? null)
+  const compiled = renderer.compileAsync(scene, camera)
+  renderer.setRenderTarget(null)
+  compiled.catch(() => {}).then(() => leaves?.paint(breathe)).then(warmUp).then(begin, begin)
 
   function destroy(): void {
     if (destroyed) return
@@ -912,28 +1054,24 @@ export function startJourney(mount: HTMLElement): Journey | null {
     document.removeEventListener('visibilitychange', onVisibility)
     canvas.removeEventListener('webglcontextlost', onContextLost)
 
-    districts.forEach((d) => d.dispose())
-    derelict.dispose()
+    city.dispose()
+    surface.dispose()
+    grass?.dispose()
+    leaves?.dispose()
     conduits.dispose()
     ramps.dispose()
-    ascent.dispose()
-    outposts.forEach((o) => o.dispose())
-    pylons?.dispose()
-    streetFurniture?.dispose()
-    scatter?.dispose()
     crowd?.dispose()
     traffic?.dispose()
     rotors?.dispose()
     flock?.dispose()
-    core.dispose()
-    roads.dispose()
-    ground.dispose()
-    skyQuad.geometry.dispose()
+    sky.geometry.dispose()
     skyMat.dispose()
-    SHARED_MATERIALS.forEach((m) => m.dispose())
+    env.dispose()
 
-    composer?.dispose()
-    target?.dispose()
+    glow?.dispose()
+    mirror?.dispose()
+    post?.dispose()
+    freeTextures?.()
     renderer.dispose()
     renderer.forceContextLoss()
     canvas.remove()
@@ -967,9 +1105,7 @@ export function startJourney(mount: HTMLElement): Journey | null {
       // the world reads as a blank void with a few objects floating in it.
       //
       // Pulling the fog in gives distance something to work against, so the
-      // districts recede properly and the ground separates from the sky. Bloom
-      // comes down too — the sun streaks that read as atmosphere from above just
-      // blow out the frame when they are at your own height.
+      // districts recede properly and the ground separates from the sky.
       if (scene.fog instanceof Fog) {
         scene.fog.near = EXPLORE_FOG_NEAR
         scene.fog.far = EXPLORE_FOG_FAR

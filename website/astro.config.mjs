@@ -45,6 +45,17 @@ export default defineConfig({
   },
 
   vite: {
+    optimizeDeps: {
+      // Only imported dynamically, so Vite would otherwise discover them on the
+      // first visit, rebuild its cache and reload the page mid-load.
+      include: [
+        'three',
+        'three/examples/jsm/utils/BufferGeometryUtils.js',
+        'gsap',
+        'gsap/ScrollTrigger',
+        'lenis',
+      ],
+    },
     ssr: {
       // three.js is browser-only; never let it into the SSR graph.
       noExternal: ['gsap'],

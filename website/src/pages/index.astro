@@ -48,6 +48,12 @@ const features = [
   schema={[organizationSchema(), ...SERVICES.slice(0, 4).map(serviceSchema)]}
   bodyClass="page-home"
 >
+  <Fragment slot="head">
+    <!-- The hero backdrop. Media queries match .journey__sky in Journey.astro. -->
+    <link rel="preload" as="image" href="/posters/hero.webp" media="(min-aspect-ratio: 3001/4000)" />
+    <link rel="preload" as="image" href="/posters/hero-portrait.webp" media="(max-aspect-ratio: 3/4)" />
+  </Fragment>
+
   <Journey />
 
   <!-- Explore-mode overlay. Inert until the wordmark is clicked five times. -->

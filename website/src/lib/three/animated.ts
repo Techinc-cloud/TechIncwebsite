@@ -24,7 +24,6 @@
  */
 
 import {
-  AdditiveBlending,
   CircleGeometry,
   Color,
   DoubleSide,
@@ -33,14 +32,32 @@ import {
   InstancedMesh,
   Matrix4,
   MeshStandardMaterial,
+  MultiplyBlending,
   ShaderMaterial,
   Uniform,
   Vector3,
 } from 'three'
 
-import { PALETTE, uTime } from './materials'
-import { BIRD_SPAN, birdGeometry, bladeGeometry, figureGeometry, vanGeometry } from './props'
+import { PALETTE, uGlow, uTime } from './materials'
+import { SURF } from './surfaces'
+import { bakePieces } from './instancing'
+import {
+  BIRD_SPAN,
+  birdGeometry,
+  bladeGeometry,
+  figurePieces,
+  lorry,
+  publicBus,
+  threeWheeler,
+  TURBINE_HEIGHT,
+  type Piece,
+} from './props'
 import { rng, type Rng } from './rng'
+
+/** Office whites, school uniforms, sarongs and saris. */
+const CLOTHES = [
+  0xf4f1ea, 0xf4f1ea, 0xe8ecef, 0x2f4a73, 0x8c2f39, 0xc98a2b, 0x2e6b57, 0x6b3a6e, 0x3a3f46, 0xb7643c,
+]
 
 /** Shared walk cycle constants, so people and their shadows stay in step. */
 const STRIDE = 5.2
@@ -107,26 +124,26 @@ export function buildCrowd(sites: WalkerSite[]): Animated {
     }
   }
 
-  const geo = figureGeometry()
+  const geo = bakePieces(figurePieces())
   geo.setAttribute('aCentre', new InstancedBufferAttribute(centre, 2))
   geo.setAttribute('aEllipse', new InstancedBufferAttribute(ellipse, 3))
   geo.setAttribute('aMotion', new InstancedBufferAttribute(motion, 2))
 
   const material = new MeshStandardMaterial({
-    color: new Color(0x2f3746),
-    roughness: 0.65,
-    metalness: 0,
+    vertexColors: true,
+    roughness: 0.85,
   })
   injectWalk(material)
 
   const mesh = new InstancedMesh(geo, material, total)
   // The shader positions every instance; the matrices stay identity.
   const identity = new Matrix4()
-  for (let n = 0; n < total; n++) mesh.setMatrixAt(n, identity)
-  mesh.instanceMatrix.needsUpdate = true
+  const dress = rng(1948)
+  for (let n = 0; n < total; n++) {
+    mesh.setMatrixAt(n, identity)
+    mesh.setColorAt(n, new Color(dress.pick(CLOTHES)))
+  }
   mesh.frustumCulled = false
-  mesh.castShadow = false
-  mesh.receiveShadow = false
   group.add(mesh)
 
   // Contact shadows, following the identical path.
@@ -185,9 +202,10 @@ const WALK_PATH_GLSL = /* glsl */ `
     return world;
   }
 
+  // Turns local +Z to face (sin a, cos a), matching atan(x, z) headings.
   mat2 rot2(float a) {
     float ca = cos(a), sa = sin(a);
-    return mat2(ca, sa, -sa, ca);
+    return mat2(ca, -sa, sa, ca);
   }
 `
 
@@ -254,7 +272,7 @@ function makeContactShadowMaterial(): ShaderMaterial {
   return new ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: 2, // MultiplyBlending
+    blending: MultiplyBlending,
     side: DoubleSide,
     uniforms: { uTime, uStrength: new Uniform(0.3) },
     vertexShader: /* glsl */ `
@@ -297,128 +315,120 @@ export interface Route {
   to: Vector3
 }
 
+/** What is on the road, and how many of each per route. Quick things outnumber
+ *  big ones, as they do on the Galle Road. `pace` is metres per second. */
+const FLEET: { pieces: () => Piece[]; perRoute: number; pace: [number, number] }[] = [
+  { pieces: () => threeWheeler('red'), perRoute: 2, pace: [7, 10] },
+  { pieces: () => threeWheeler('green'), perRoute: 1, pace: [7, 10] },
+  { pieces: publicBus, perRoute: 1, pace: [8, 11] },
+  { pieces: () => lorry('boxBlue'), perRoute: 1, pace: [5, 8] },
+]
+
+/** Metres left of the centreline: Sri Lanka drives on the left. */
+const LANE = 1.65
+
 /**
- * Vans running the roads between the core and each district.
+ * Three-wheelers, buses and lorries on the roads between the core, the districts
+ * and the outposts.
  *
- * Each van gets a route, a lane offset and a phase; the shader lerps along the
- * route, wraps, and faces along it. Two lanes so traffic runs both ways, which
- * is what makes it read as a working site rather than a conveyor.
+ * Each vehicle gets a route, a direction and a phase; the shader slides it along,
+ * wraps it at the end, and faces it the way it is going.
  */
-export function buildTraffic(routes: Route[], perRoute = 3): Animated {
+export function buildTraffic(routes: Route[]): Animated {
   const group = new Group()
   group.name = 'traffic'
-
-  const total = routes.length * perRoute
-  if (!total) return { group, update: () => {}, dispose: () => {} }
-
-  const from = new Float32Array(total * 2)
-  const to = new Float32Array(total * 2)
-  const motion = new Float32Array(total * 3) // speed, phase, lane offset
   const r = rng(4711)
-
-  let i = 0
-  for (const route of routes) {
-    for (let n = 0; n < perRoute; n++) {
-      // Half the vans run the route backwards.
-      const flip = n % 2 === 1
-      const a = flip ? route.to : route.from
-      const b = flip ? route.from : route.to
-      from[i * 2] = a.x
-      from[i * 2 + 1] = a.z
-      to[i * 2] = b.x
-      to[i * 2 + 1] = b.z
-      motion[i * 3] = r.range(0.018, 0.032)
-      motion[i * 3 + 1] = r.range(0, 1)
-      motion[i * 3 + 2] = flip ? -2.6 : 2.6
-      i++
-    }
-  }
-
-  const geo = vanGeometry()
-  geo.setAttribute('aFrom', new InstancedBufferAttribute(from, 2))
-  geo.setAttribute('aTo', new InstancedBufferAttribute(to, 2))
-  geo.setAttribute('aMotion', new InstancedBufferAttribute(motion, 3))
-
-  const material = new MeshStandardMaterial({
-    color: new Color(PALETTE.shellLight),
-    roughness: 0.7,
-    metalness: 0,
-  })
-
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = uTime
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        /* glsl */ `
-        #include <common>
-        attribute vec2 aFrom;
-        attribute vec2 aTo;
-        attribute vec3 aMotion; // speed, phase, lane
-        uniform float uTime;
-
-        vec2 drive(out float heading) {
-          vec2 dir = aTo - aFrom;
-          float len = length(dir);
-          vec2 unit = dir / max(len, 0.0001);
-          vec2 lane = vec2(-unit.y, unit.x) * aMotion.z;
-
-          // The road stops short of both aprons, so the vans should too.
-          float t = fract(uTime * aMotion.x + aMotion.y);
-          vec2 a = aFrom + unit * 34.0;
-          vec2 b = aTo - unit * 34.0;
-
-          heading = atan(unit.x, unit.y);
-          return mix(a, b, t) + lane;
-        }
-
-        mat2 rot2(float a) {
-          float ca = cos(a), sa = sin(a);
-          return mat2(ca, sa, -sa, ca);
-        }
-        `,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        /* glsl */ `
-        float heading;
-        vec2 groundXz = drive(heading);
-        vec3 transformed = position;
-        // The van geometry points along +X; the heading is measured from +Z.
-        transformed.xz = rot2(heading + 1.5707963) * transformed.xz;
-        transformed.x += groundXz.x;
-        transformed.z += groundXz.y;
-        `,
-      )
-      .replace(
-        '#include <beginnormal_vertex>',
-        /* glsl */ `
-        #include <beginnormal_vertex>
-        {
-          float h2;
-          drive(h2);
-          objectNormal.xz = rot2(h2 + 1.5707963) * objectNormal.xz;
-        }
-        `,
-      )
-  }
-
-  const mesh = new InstancedMesh(geo, material, total)
+  const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.05 })
+  material.onBeforeCompile = injectDrive
   const identity = new Matrix4()
-  for (let n = 0; n < total; n++) mesh.setMatrixAt(n, identity)
-  mesh.instanceMatrix.needsUpdate = true
-  mesh.frustumCulled = false
-  mesh.castShadow = false
-  group.add(mesh)
+  const geos: { dispose(): void }[] = []
+
+  for (const kind of FLEET) {
+    const total = routes.length * kind.perRoute
+    const path = new Float32Array(total * 4) // from x, from z, to x, to z
+    const motion = new Float32Array(total * 2) // trips per second, phase
+    for (let i = 0; i < total; i++) {
+      const route = routes[i % routes.length]!
+      const [a, b] = r.chance(0.5) ? [route.from, route.to] : [route.to, route.from]
+      path.set([a.x, a.z, b.x, b.z], i * 4)
+      motion.set([r.range(...kind.pace) / a.distanceTo(b), r()], i * 2)
+    }
+    const geo = bakePieces(kind.pieces())
+    geo.setAttribute('aPath', new InstancedBufferAttribute(path, 4))
+    geo.setAttribute('aMotion', new InstancedBufferAttribute(motion, 2))
+    const mesh = new InstancedMesh(geo, material, total)
+    for (let n = 0; n < total; n++) mesh.setMatrixAt(n, identity)
+    mesh.frustumCulled = false
+    group.add(mesh)
+    geos.push(geo)
+  }
 
   return {
     group,
     update: () => {},
     dispose: () => {
-      geo.dispose()
+      geos.forEach((g) => g.dispose())
       material.dispose()
     },
   }
+}
+
+function injectDrive(shader: {
+  uniforms: Record<string, unknown>
+  vertexShader: string
+  fragmentShader: string
+}): void {
+  shader.uniforms.uTime = uTime
+  shader.uniforms.uGlow = uGlow
+  // Head and tail lamps carry the surface id of a light in their vertex alpha.
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uGlow;')
+    .replace(
+      '#include <emissivemap_fragment>',
+      `if (abs(vColor.a * 255.0 - ${SURF.glow}.0) < 0.5) totalEmissiveRadiance += vColor.rgb * 7.0 * uGlow;`,
+    )
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      '#include <common>',
+      /* glsl */ `
+      #include <common>
+      attribute vec4 aPath;
+      attribute vec2 aMotion;
+      uniform float uTime;
+
+      // Ground position; writes the unit direction of travel.
+      vec2 drive(out vec2 dir) {
+        dir = normalize(aPath.zw - aPath.xy);
+        // The road stops short of both aprons, so the traffic does too.
+        vec2 a = aPath.xy + dir * 34.0;
+        vec2 b = aPath.zw - dir * 34.0;
+        vec2 left = vec2(dir.y, -dir.x);
+        return mix(a, b, fract(uTime * aMotion.x + aMotion.y)) + left * ${LANE};
+      }
+
+      // Local +Z onto the direction of travel.
+      vec2 face(vec2 p, vec2 dir) {
+        return vec2(p.x * dir.y + p.y * dir.x, p.y * dir.y - p.x * dir.x);
+      }
+      `,
+    )
+    .replace(
+      '#include <begin_vertex>',
+      /* glsl */ `
+      vec2 dir;
+      vec2 spot = drive(dir);
+      vec3 transformed = position;
+      transformed.y += 0.3;
+      transformed.xz = face(transformed.xz, dir) + spot;
+      `,
+    )
+    .replace(
+      '#include <beginnormal_vertex>',
+      /* glsl */ `
+      #include <beginnormal_vertex>
+      { vec2 d2; drive(d2); objectNormal.xz = face(objectNormal.xz, d2); }
+      `,
+    )
 }
 
 /* -------------------------------------------------------------------------- */
@@ -507,9 +517,10 @@ export function buildFlock(sites: FlockSite[]): Animated {
         attribute vec4 aMotion;   // speed, phase, climb, flap
         uniform float uTime;
 
+        // Turns local +Z to face (sin a, cos a), matching atan(x, z) headings.
         mat2 rot2(float a) {
           float ca = cos(a), sa = sin(a);
-          return mat2(ca, sa, -sa, ca);
+          return mat2(ca, -sa, sa, ca);
         }
 
         // Returns world position; writes heading, bank angle and flap phase.
@@ -553,7 +564,7 @@ export function buildFlock(sites: FlockSite[]): Animated {
         }
 
         // Bank, then face along the path, then place in the sky.
-        transformed.xy = rot2(bank) * transformed.xy;
+        transformed.xy = rot2(-bank) * transformed.xy;
         transformed.xz = rot2(heading) * transformed.xz;
         transformed += airborne;
         `,
@@ -565,7 +576,7 @@ export function buildFlock(sites: FlockSite[]): Animated {
         {
           float h2, b2, f2;
           flyPath(h2, b2, f2);
-          objectNormal.xy = rot2(b2) * objectNormal.xy;
+          objectNormal.xy = rot2(-b2) * objectNormal.xy;
           objectNormal.xz = rot2(h2) * objectNormal.xz;
         }
         `,
@@ -602,14 +613,12 @@ export function buildFlock(sites: FlockSite[]): Animated {
  * each per frame is cheaper to read than another shader injection, and the
  * count never grows.
  */
-export function buildRotors(hubs: { at: Vector3; yaw: number; length: number }[]): Animated {
+export function buildRotors(hubs: { at: Vector3; yaw: number; scale: number }[]): Animated {
   const group = new Group()
   group.name = 'rotors'
   if (!hubs.length) return { group, update: () => {}, dispose: () => {} }
 
-  // One geometry at the median length; the per-instance scale covers the rest.
-  const median = hubs.map((h) => h.length).sort((a, b) => a - b)[Math.floor(hubs.length / 2)]!
-  const geo = bladeGeometry(median)
+  const geo = bladeGeometry(TURBINE_HEIGHT * 0.38)
   const material = new MeshStandardMaterial({
     color: new Color(PALETTE.shellLight),
     roughness: 0.72,
@@ -623,7 +632,6 @@ export function buildRotors(hubs: { at: Vector3; yaw: number; length: number }[]
 
   const r = rng(8842)
   const speeds = hubs.map(() => r.range(0.35, 0.72) * (r.chance(0.5) ? 1 : -1))
-  const scales = hubs.map((h) => h.length / median)
   const matrix = new Matrix4()
   const spin = new Matrix4()
   const yaw = new Matrix4()
@@ -638,7 +646,7 @@ export function buildRotors(hubs: { at: Vector3; yaw: number; length: number }[]
         // Spin in the rotor's own plane, then yaw the whole assembly to face the
         // way its nacelle points, then translate to the hub.
         spin.makeRotationZ(elapsed * speeds[i]!)
-        scale.makeScale(scales[i]!, scales[i]!, 1)
+        scale.makeScale(hub.scale, hub.scale, hub.scale)
         yaw.makeRotationY(hub.yaw)
         place.makeTranslation(hub.at.x, hub.at.y, hub.at.z)
         matrix.multiplyMatrices(place, yaw).multiply(spin).multiply(scale)
@@ -652,5 +660,3 @@ export function buildRotors(hubs: { at: Vector3; yaw: number; length: number }[]
     },
   }
 }
-
-export { AdditiveBlending as _Additive }

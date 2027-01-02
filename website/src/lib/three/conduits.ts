@@ -39,7 +39,8 @@ export interface Conduit {
 
 export interface BuiltConduits {
   group: Group
-  update(progress: number): void
+  /** @param dots Hide the ground trail at eye level, where it reads as puddles. */
+  update(progress: number, dots?: boolean): void
   dispose(): void
 }
 
@@ -120,7 +121,7 @@ function buildDots(
       scratch.makeScale(size, size, size)
       scratch.setPosition(
         point.x + perp.x * offset,
-        0.14,
+        0.55,
         point.z + perp.z * offset,
       )
       matrices.push(scratch.clone())
@@ -145,6 +146,13 @@ function buildDots(
   return { mesh, dispose: () => geo.dispose() }
 }
 
+/** The vivid version of a district's pale accent. */
+function signal(accent: number): Color {
+  const hsl = { h: 0, s: 0, l: 0 }
+  new Color(accent).getHSL(hsl)
+  return new Color().setHSL(hsl.h, 0.85, 0.5)
+}
+
 export function buildConduits(
   coreAnchor: Vector3,
   districts: { key: string; anchor: Vector3; accent: number }[],
@@ -154,6 +162,8 @@ export function buildConduits(
   const group = new Group()
   group.name = 'conduits'
   const conduits: Conduit[] = []
+  const trail = new Group()
+  group.add(trail)
   const owned: { dispose(): void }[] = []
 
   districts.forEach((d, i) => {
@@ -161,7 +171,7 @@ export function buildConduits(
     const bow = (i % 2 === 0 ? 1 : -1) * (0.65 + (i % 3) * 0.22)
     const curve = routeCurve(coreAnchor, d.anchor, bow)
 
-    const geo = new TubeGeometry(curve, tubeSegments, 0.6, 8, false)
+    const geo = new TubeGeometry(curve, tubeSegments, 0.75, 8, false)
     const material = makeConduitMaterial()
     const mesh = new Mesh(geo, material)
     mesh.frustumCulled = false
@@ -169,17 +179,15 @@ export function buildConduits(
     group.add(mesh)
     owned.push({ dispose: () => geo.dispose() })
 
-    // Each route carries its district's accent, pushed toward white so it still
-    // reads as light rather than as a coloured pipe.
-    const tint = new Color(d.accent).lerp(new Color(0xffffff), 0.35)
-    material.uniforms.uTint!.value.copy(tint)
+    // Each route carries its district's hue, saturated so it reads on grass.
+    material.uniforms.uTint!.value.copy(signal(d.accent))
 
     let dotMaterial: ShaderMaterial | null = null
     if (withDots) {
       dotMaterial = makeDotMaterial()
-      dotMaterial.uniforms.uColor!.value.copy(new Color(d.accent).lerp(new Color(0x4aa8d8), 0.55))
+      dotMaterial.uniforms.uColor!.value.copy(signal(d.accent))
       const dots = buildDots(curve, dotMaterial)
-      group.add(dots.mesh)
+      trail.add(dots.mesh)
       owned.push(dots)
     }
 
@@ -188,7 +196,8 @@ export function buildConduits(
 
   return {
     group,
-    update(progress) {
+    update(progress, dots = true) {
+      trail.visible = dots
       for (const c of conduits) {
         const level = conduitLevel(c.index, conduits.length, progress)
         c.material.uniforms.uFill!.value = level

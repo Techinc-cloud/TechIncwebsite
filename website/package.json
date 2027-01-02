@@ -11,7 +11,9 @@
     "preview": "astro preview",
     "check": "astro check",
     "astro": "astro",
-    "og": "node scripts/make-og.mjs"
+    "og": "node scripts/make-og.mjs",
+    "textures": "node scripts/make-textures.mjs node_modules/.cache/textures",
+    "check:city": "esbuild scripts/check-city.ts --bundle --platform=node --format=esm --alias:@=./src --log-level=warning | node --input-type=module"
   },
   "dependencies": {
     "@astrojs/react": "^4.1.0",

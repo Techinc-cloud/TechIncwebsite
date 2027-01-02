@@ -32,6 +32,7 @@
 
 import { Euler, MathUtils, PerspectiveCamera, Vector3 } from 'three'
 
+import { landAt } from './ground'
 import { DISTRICTS, DERELICT, CORE, OUTPOSTS } from './layout'
 
 /** Where the camera sits above the ground while walking, in world units. */
@@ -76,7 +77,7 @@ const WORLD_RADIUS = 820
  * the only object big enough that walking into it puts the camera *inside* the
  * geometry: you get backfaces, the podium filling the top and bottom of the
  * frame, and the whole scene reading as broken. Its podium is 31 units across,
- * so a 34-unit keep-out stops you at the steps with the monolith filling the
+ * so a 34-unit keep-out stops you at the steps with the tower filling the
  * view — which is the shot you actually want when you arrive.
  *
  * It only applies below the crown. Above that you are clear of the structure and
@@ -359,8 +360,9 @@ export function startExplore(host: ExploreHost): ExploreSession {
         position.y = MAX_ALTITUDE
         velocity.y = Math.min(velocity.y, 0)
       }
-      if (position.y < EYE_HEIGHT) {
-        position.y = EYE_HEIGHT
+      const floor = EYE_HEIGHT + landAt(position.x, position.z)
+      if (position.y < floor) {
+        position.y = floor
         velocity.y = Math.max(velocity.y, 0)
       }
       verticalVelocity = 0
@@ -391,16 +393,17 @@ export function startExplore(host: ExploreHost): ExploreSession {
         verticalVelocity = JUMP_SPEED
         grounded = false
       }
-      if (!grounded || position.y > EYE_HEIGHT) {
+      const floor = EYE_HEIGHT + landAt(position.x, position.z)
+      if (!grounded) {
         verticalVelocity -= GRAVITY * step
         position.y += verticalVelocity * step
-        if (position.y <= EYE_HEIGHT) {
-          position.y = EYE_HEIGHT
+        if (position.y <= floor) {
+          position.y = floor
           verticalVelocity = 0
           grounded = true
         }
       } else {
-        position.y = EYE_HEIGHT
+        position.y = floor
       }
     }
 
